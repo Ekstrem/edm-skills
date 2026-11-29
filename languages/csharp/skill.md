@@ -155,10 +155,21 @@ optimistic concurrency (ExpectedVersion), outbox, Kafka/Cqrs/Ceqrs, snapshots.
    дефект репозитория, не фабрики. Конфиг через `WithWebHostBuilder(ConfigureAppConfiguration)` доходит
    до `builder.Configuration` в `Program.Main` (проверено, в т.ч. с Autofac) — «не попадает в хост»
    вердиктом не является, причину ищи измерением (например `JwtBearerEvents`).
-8. **Подмена версии из кэша — ошибка.** `NU1603` («взята ближайшая версия») в
-   `Directory.Build.props` как `WarningsAsErrors` — единственный способ, который ловит
-   подмену всегда (проверено: `-warnaserror` у restore забывают, `--locked-mode` без
-   lock-файла и ключ в `nuget.config` НЕ ловят). Шаблон: `templates/Directory.Build.nuget-offline.props`.
+8. **Подмена версии из кэша — ошибка.** `NU1603` («взята ближайшая версия») — единственный
+   код, который ловит подмену всегда (проверено: `-warnaserror` у restore забывают,
+   `--locked-mode` без lock-файла и ключ в `nuget.config` НЕ ловят). Это одно свойство,
+   отдельный файл не нужен — добавь в `Directory.Build.props` репозитория:
+
+   ```xml
+   <PropertyGroup>
+     <WarningsAsErrors>$(WarningsAsErrors);NU1603</WarningsAsErrors>
+   </PropertyGroup>
+   ```
+
+   Офлайн-конфигурация NuGet (локальный feed + глобальный кэш как источник) в шаблоны
+   **не входит**: в типовом прогоне она не нужна, а кэш как источник не проверяет точность
+   версии и сам порождает подмены. Если restore падает с `NU1301` — это сбой сети или
+   отсутствующая публикация, разбери причину, а не обходи офлайн-конфигом.
 
 ## Шаблоны (`templates/`) — копировать, не писать заново
 
@@ -168,10 +179,9 @@ optimistic concurrency (ExpectedVersion), outbox, Kafka/Cqrs/Ceqrs, snapshots.
 | Шаблон | Когда использовать |
 |---|---|
 | `templates/test-runner-xunit2/` | **Существующие** проекты на xUnit 2 + `Microsoft.NET.Test.Sdk`. `tools/TestRunner` (2 файла) запускает `xunit.console.dll` из кэша NuGet по `deps.json` тестовой сборки: `dotnet run --project tools/TestRunner -- src/X.Tests/bin/Release/net8.0/X.Tests.dll`. Отчёт — в `TestResults` рядом со сборкой, код 1 при падении. Тестовые проекты не меняются, `dotnet test` в CI продолжает работать |
-| `templates/test-runner-v3/` | **Новые** тестовые проекты: `xunit.v3` + `<OutputType>Exe</OutputType>`, запуск как обычное приложение (`dotnet run`), без VSTest/testhost. Предпочтительный вариант для новой генерации |
+| `templates/test-runner-v3/` | **Только новые** тестовые проекты в песочнице: `xunit.v3` + `<OutputType>Exe</OutputType>`, запуск как обычное приложение (`dotnet run`), без VSTest/testhost. **Существующие проекты на xUnit 2 не мигрировать** — для них `test-runner-xunit2`; миграция существующего набора тестов на v3 даёт больше работы, чем снимает боли (testhost у них уже обходится раннером) |
 | `templates/api-probe/` | Шаг «разведка API» до кода: один запуск печатает фактические публичные сигнатуры `DigiTFactory.Libraries` → `docs/library-api.md`. `search <подстрока>` печатает похожие имена при промахе. Версии пакетов — в `ApiProbe.csproj`, обновляй при бампе библиотек |
 | `templates/test-host/` | Тестовая фабрика с явным content root (`{Context}WebApplicationFactory.cs`): замена голому `IClassFixture<WebApplicationFactory<Program>>`, у которого скрытая зависимость от расположения `.sln` |
-| `templates/nuget-offline.config` + `Directory.Build.nuget-offline.props` | Только если restore падает с `NU1301` (нет сети до nuget.org). **Только вместе**: props превращает `NU1603` в ошибку. По умолчанию не нужны — пакеты DTF на nuget.org есть |
 
 Правило: перед тем как писать свой пробник/раннер/конфиг — возьми шаблон. Своя реализация
 допустима только если шаблон не подошёл, с записью причины в `docs/`.
