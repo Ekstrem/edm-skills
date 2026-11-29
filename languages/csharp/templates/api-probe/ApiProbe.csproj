@@ -2,9 +2,13 @@
 
   <!-- Пробник API DigiTFactory.Libraries. Одноразовый инструмент разведки:
        НЕ добавляйте его в solution и не поставляйте.
-       Анализаторы и CPM намеренно отключены: иначе пробник сам падает на QG-правилах.
        Версии пакетов равны версиям вашего сервиса. При обновлении библиотеки поменяйте их здесь.
        Запуск и аргументы описаны в Program.cs.
+       НИЧЕГО НЕ ОТКЛЮЧЕНО (проверено 2026-11-29 на 0.9.5/0.4.0/0.2.2/0.2.0, SDK 8.0.419):
+       без NoWarn и с включёнными анализаторами .NET сборка даёт 0 предупреждений. NoWarn —
+       тот же обход, что запрещённый #pragma (владелец 2026-11-24).
+       ManagePackageVersionsCentrally=false: явные версии работают и в репозитории с CPM.
+       TreatWarningsAsErrors=false: аудит NuGet без сети даёт предупреждение NU1900 и не роняет restore.
        ВАЖНО: внутри этого комментария не должно быть двойного дефиса (запрещено в XML). -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -12,14 +16,10 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
-    <EnableNETAnalyzers>false</EnableNETAnalyzers>
-    <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <!-- Offline: аудит уязвимостей без сети роняет restore -->
-    <NuGetAudit>false</NuGetAudit>
-    <NoWarn>$(NoWarn);CS1591;CA1416;NU1900</NoWarn>
     <AssemblyName>ApiProbe</AssemblyName>
     <RootNamespace>ApiProbe</RootNamespace>
   </PropertyGroup>

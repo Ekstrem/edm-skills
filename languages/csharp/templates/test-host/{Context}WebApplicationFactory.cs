@@ -7,16 +7,23 @@
 //   Здесь путь вычисляется от сборки тестов до каталога, где лежит {Context}.Api.csproj, — форма
 //   вложенности (src/, src/Api/ и т.п.) больше не важна.
 //
-// ЧТО ЭТО НЕ РЕШАЕТ (та же проверка):
-//   WebApplicationFactory.ConfigureHostBuilder вызывает внутренний SetContentRoot ДО ConfigureWebHost.
-//   Если НИ ОДНОГО *.sln нет вверх по дереву, он бросает InvalidOperationException
-//   «Solution root could not be located» раньше, чем выполнится этот UseContentRoot.
-//   Переопределения это не обходят: CreateHostBuilder для minimal hosting возвращает null,
-//   SetContentRoot не виртуальный, CreateHost вызывается позже.
+// ЧТО ЭТО НЕ РЕШАЕТ (стенд @DR 2026-11-29: Mvc.Testing 8.0.11, TestHost 8.0.25, minimal hosting):
+//   Без единого *.sln вверх по дереву ЛЮБАЯ WebApplicationFactory<Program> падает ДО ConfigureWebHost:
+//   InvalidOperationException «Solution root could not be located using application root ...» из
+//   TestHost.WebHostBuilderExtensions.UseSolutionRelativeContentRoot, её вызывает внутренний
+//   WebApplicationFactory.SetContentRoot(IWebHostBuilder) из ConfigureHostBuilder. Оба метода фабрики
+//   НЕ виртуальные (CS0115 при попытке override), переменная окружения TEST_CONTENTROOT_<сборка точки
+//   входа> не обходит (та же ошибка). Для minimal hosting перекрыть эту точку нечем: CreateHostBuilder
+//   возвращает null, а ConfigureWebHost выполняется позже.
 //
 //   => ТРЕБОВАНИЕ К ДЕРЕВУ: файл решения (*.sln) обязан существовать где-то выше тестового проекта.
 //      Это нормальное состояние любого репозитория (dotnet new sln / VS / rider создают его).
 //      Если его нет — это дефект репозитория, а не тестовой фабрики: создай решение.
+//
+// ЧТО ДАЁТ ЭТА ФАБРИКА (тот же стенд, .sln есть): content root верен при ЛЮБОМ расположении .sln —
+//   в корне пакета проектов и на уровень выше. Голая фабрика в обоих случаях берёт
+//   <каталог .sln>\{Context}.Api\ и падает с DirectoryNotFoundException, когда проект лежит в src/.
+//   UseEnvironment и ConfigureAppConfiguration из WithWebHostBuilder доходят до хоста (проверено).
 //
 // Использование: скопируйте в {Context}.IntegrationTests/, замените {Context},
 // IClassFixture<{Context}WebApplicationFactory> вместо IClassFixture<WebApplicationFactory<Program>>.

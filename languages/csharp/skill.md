@@ -148,11 +148,11 @@ optimistic concurrency (ExpectedVersion), outbox, Kafka/Cqrs/Ceqrs, snapshots.
    `templates/test-host/{Context}WebApplicationFactory.cs`: `UseContentRoot` с подъёмом до каталога,
    где лежит `{Context}.Api.csproj`. Проверяй в двух раскладках (`bin/Release/net8.0` и
    `-p:OutDir=bin/Release8`) — вторая ловит неверный подсчёт уровней.
-   **Ограничение (проверено на Mvc.Testing 8.0.x):** если выше тестового проекта нет **ни одного**
+   **Ограничение (проверено на Mvc.Testing 8.0.x; стенд 29.11: Mvc.Testing 8.0.11 + TestHost 8.0.25):** если выше тестового проекта нет **ни одного**
    `.sln`, фабрика бросает `InvalidOperationException: Solution root could not be located` раньше,
-   чем выполнится `UseContentRoot`; переопределения `CreateHostBuilder`/`SetContentRoot`/`CreateHost`
-   это не обходят. Требование к репозиторию: решение существует (`dotnet new sln`). Отсутствие `.sln` —
-   дефект репозитория, не фабрики. Конфиг через `WithWebHostBuilder(ConfigureAppConfiguration)` доходит
+   чем выполнится `UseContentRoot` (бросает TestHost.`UseSolutionRelativeContentRoot` по вызову внутреннего `SetContentRoot(IWebHostBuilder)` из `ConfigureHostBuilder` — оба НЕ виртуальные, CS0115); переопределения `CreateHostBuilder`/`SetContentRoot`/`CreateHost`/`ConfigureHostBuilder`
+   и переменная `TEST_CONTENTROOT_<сборка>` этого не обходят. Отсутствие `.sln` —
+   дефект репозитория, не фабрики (`dotnet new sln`). Конфиг через `WithWebHostBuilder(ConfigureAppConfiguration)` доходит
    до `builder.Configuration` в `Program.Main` (проверено, в т.ч. с Autofac) — «не попадает в хост»
    вердиктом не является, причину ищи измерением (например `JwtBearerEvents`).
 8. **Подмена версии из кэша — ошибка.** `NU1603` («взята ближайшая версия») — единственный
