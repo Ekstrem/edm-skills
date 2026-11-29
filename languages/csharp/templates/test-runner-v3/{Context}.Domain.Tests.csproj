@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Тестовый проект с self-hosted xUnit v3. Запуск: dotnet run с ключом project на этом файле.
+       Работает без testhost (обход S6 в песочнице), в CI можно запускать и через dotnet test. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Тестовые проекты: QG-правила о конфигурации и IDisposable-токенах дают шум -->
+    <NoWarn>$(NoWarn);QG613;QG612</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="1.1.0" />
+    <PackageReference Include="DigiTFactory.Libraries.Testing" Version="0.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Замените на тестируемый проект -->
+    <ProjectReference Include="..\..\src\{Context}.Domain\{Context}.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

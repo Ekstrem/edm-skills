@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Пробник API DigiTFactory.Libraries. Одноразовый инструмент разведки:
+       НЕ добавляйте его в solution и не поставляйте.
+       Анализаторы и CPM намеренно отключены: иначе пробник сам падает на QG-правилах.
+       Версии пакетов равны версиям вашего сервиса. При обновлении библиотеки поменяйте их здесь.
+       Запуск и аргументы описаны в Program.cs.
+       ВАЖНО: внутри этого комментария не должно быть двойного дефиса (запрещено в XML). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <EnableNETAnalyzers>false</EnableNETAnalyzers>
+    <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Offline: аудит уязвимостей без сети роняет restore -->
+    <NuGetAudit>false</NuGetAudit>
+    <NoWarn>$(NoWarn);CS1591;CA1416;NU1900</NoWarn>
+    <AssemblyName>ApiProbe</AssemblyName>
+    <RootNamespace>ApiProbe</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DigiTFactory.Libraries.SeedWorks" Version="0.9.5" />
+    <PackageReference Include="DigiTFactory.Libraries.CommandRepository.Postgres" Version="0.4.0" />
+    <PackageReference Include="DigiTFactory.Libraries.ReadRepository.Postgres" Version="0.2.2" />
+    <PackageReference Include="DigiTFactory.Libraries.EventBus.InMemory" Version="0.2.0" />
+  </ItemGroup>
+
+</Project>

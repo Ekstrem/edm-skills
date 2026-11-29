@@ -8,9 +8,9 @@
 
 | using | Что содержит |
 |-------|-------------|
-| `DigiTFactory.Libraries.SeedWorks.TacticalPatterns` | `IValueObject`, `IAggregateRoot<T>`, `IAnemicModel<T>`, `AnemicModel<T>`, `Aggregate<T>`, `IAggregate<T>`, `IAggregateProvider<T>`, `IReadModel<T>`, `IEntity`, `IBoundedContextScope<T>`, `IAggregateBusinessOperation<T>`, `ValueObjectWrapper<T>` |
-| `DigiTFactory.Libraries.SeedWorks.TacticalPatterns.Repository` | `ICommandRepository<T,M>`, `IQueryRepository<T,M>`, `IUnitOfWork<T,M>`, `ITransaction`, `IPaging`, `ISqlProgrammability`, `IReadRepository<T,M>`, `IReadModelStore<T,M>`, `IRebuildService<T>`, `SingleReadMode` |
-| `DigiTFactory.Libraries.SeedWorks.Events` | `IDomainEvent<T>`, `DomainEvent<T>`, `DomainEventNotifier<T>`, `CommandToAggregate`, `IEventBus`, `IEventBusProducer`, `IEventBusConsumer`, `IDomainEventHandler<T>` |
+| `DigiTFactory.Libraries.SeedWorks.TacticalPatterns` | `IValueObject`, `IAggregateRoot<TBC>`, `IAnemicModel<TBC>` / `IAnemicModel<TBC, TKey>`, `AnemicModel<T>`, `IAggregate<TBC>` / `IAggregate<TBC, TKey>`, `IReadModel<T>`, `IVersionedReadModel<T>`, `IEntity`, `IBoundedContextScope<T>`, `IAggregateBusinessOperation<T>`, `ValueObjectWrapper<T>` |
+| `DigiTFactory.Libraries.SeedWorks.TacticalPatterns.Repository` | `ICommandRepository<T,M>`, `IQueryRepository<T,M>`, `IUnitOfWork<T,M>`, `ITransaction`, `IPaging`, `ISqlProgrammability`, `IReadRepository<T,M>`, `IQueryableReadRepository<T,M>`, `IReadModelStore<T,M>`, `IRebuildService<T>`, `SingleReadMode` |
+| `DigiTFactory.Libraries.SeedWorks.Events` | `IDomainEvent<TBC>` / `IDomainEvent<TBC, TKey>`, `DomainEvent<TBC>`, `DomainEventNotifier<TBC, TAggregate>` (арность **2**), `CommandToAggregate` (`Commit(Guid, string, string, long)` / `Commit(Guid, string, string)` — без generic), `IEventBus`, `IEventBusProducer`, `IEventBusConsumer`, `IDomainEventHandler<T>`, `IAsyncDomainEventHandler<T>`, `IAggregateProviderWithCompletion<TBC, TAnemicModel>` |
 | `DigiTFactory.Libraries.SeedWorks.Invariants` | `BusinessOperationData<T,M>`, `IBusinessOperationSpecification`, `IBusinessOperationValidator<T,M>`, `IBusinessOperationAssertion` |
 | `DigiTFactory.Libraries.SeedWorks.Result` | `AggregateResult<T,M>`, `AggregateResultSuccess<T,M>`, `AggregateResultException<T,M>`, `AggregateResultWithWarnings<T,M>`, `DomainOperationResultEnum`, `ValidateCommand` (extension) |
 | `DigiTFactory.Libraries.SeedWorks.Characteristics` | `IHasKey<T>`, `IHasVersion<T>`, `IHasCorrelationToken<T>`, `ICommandSubject`, `ICommandToAggregate`, `IComplexKey`, `ComplexKey` |
@@ -18,6 +18,20 @@
 | `DigiTFactory.Libraries.SeedWorks.Definition` | `IBoundedContext`, `IBoundedContextDescription`, `BoundedContext<T>`, `InteractionOfBoundedContextsEnum` |
 | `DigiTFactory.Libraries.SeedWorks.Reactive` | `Unsubscriber<T>` |
 | `DigiTFactory.Libraries.SeedWorks.LifeCircle` | `ValueObjectHelper` (GetValueObjects рефлексия) |
+| `DigiTFactory.Libraries.SeedWorks.Serialization` | `IValueObjectSerializer`, `ValueObjectSerializerFactory`, `ValueObjectTypeRegistry`, `IValueObjectTypeRegistry`, `ValueObjectSerializationFormat`, `LegacyValueObjectJsonConverter`, `DeserializeWithLegacy` (extension) |
+
+Сверено с пакетами SeedWorks 0.9.5 / CommandRepository.Postgres 0.4.0 / ReadRepository.Postgres 0.2.2 по исходникам. Перед кодом запусти `templates/api-probe` — он печатает фактические сигнатуры установленных у тебя версий.
+
+### Смысл generic-аргументов (не путать)
+
+| Аргумент | Что это | Пример |
+|---|---|---|
+| `TBoundContext` (TBC) | маркер микросервиса `I{Context} : IBoundedContext` | `IJournal` |
+| `TAggregate` | интерфейс **агрегата** в этом контексте | `IRecordAggregate` |
+| `TAnemicModel` | интерфейс анемичной модели агрегата | `IJournalAnemicModel` |
+| `TKey` | тип ключа агрегата (`Guid`, составной ключ) | `Guid` / `ComplexKey` |
+
+В контексте может быть несколько агрегатов — тогда у каждого свой `TAggregate`/`TAnemicModel`, а `TBoundContext` общий. |
 
 ### Инфраструктурные пакеты (DI extension methods)
 
@@ -257,14 +271,37 @@ public class {Context}ProjectionHandler : IDomainEventHandler<I{Context}>, IObse
 }
 ```
 
-### Rebuild Service
-```csharp
-using DigiTFactory.Libraries.SeedWorks.TacticalPatterns.Repository;
+### DomainServices — сигнатуры каркаса (сверено с SeedWorks 0.9.5)
 
-public class {Context}RebuildService : IRebuildService<I{Context}>
+```csharp
+// AggregateProvider — один класс на оба интерфейса, TAnemicModel в обоих
+public sealed class AggregateProvider
+    : IAggregateProvider<I{Context}, I{Context}Aggregate>,
+      IAggregateProviderWithCompletion<I{Context}, I{Context}Aggregate>
+
+// Notifier — DomainEventNotifier арности 2: <TBoundContext, TAggregate>
+public sealed class Notifier
+    : DomainEventNotifier<I{Context}, I{Context}Aggregate>,
+      I{Context}Aggregate,
+      IObservable<AggregateResult<I{Context}, I{Context}AnemicModel>>
+```
+
+### Rebuild Service (библиотечный, не самодельный)
+
+С SeedWorks 0.9.x / CommandRepository.Postgres 0.4.0 Rebuild **не пишется** — берётся
+готовый `EventStoreRebuildService<TBC>` + доменный `IEventProjector`:
+
+```csharp
+using DigiTFactory.Libraries.CommandRepository.Postgres.Repositories;
+
+public sealed class {Context}EventProjector : IEventProjector
 {
-    // читает все события из Command DB → прогоняет через ProjectionHandler
+    public Task ProjectAsync(DomainEventEntry entry, CancellationToken ct = default)
+        => /* применить одно событие к проекции (идемпотентно) */;
 }
+
+// Program.cs
+builder.Services.AddEventStoreRebuild<I{Context}>();
 ```
 
 ## Слой Api — контроллеры и DI

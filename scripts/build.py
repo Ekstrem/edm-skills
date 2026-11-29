@@ -45,6 +45,8 @@ PLUGINS_DIR = OUTPUT_DIR / "plugins"
 
 # Роутер навыка: файл с передним планом (name/description) и ссылками на этапы.
 ROUTER_NAME = "skill.md"
+# Каталог с копируемыми шаблонами в языко-специфичной части (`languages/<slug>/templates/`).
+TEMPLATES_DIR_NAME = "templates"
 # Каталог навыков DSH обрезает описание до 500 знаков — длиннее писать бессмысленно.
 DESCRIPTION_MAX = 500
 
@@ -444,8 +446,25 @@ def build_bundle(
             content, encoding="utf-8", newline="\n"
         )
 
+    copy_templates(slug, bundle, check_only)
+
     zip_bundle(name, bundle, zip_path)
     return bundle, zip_path, len(stages)
+
+
+def copy_templates(slug: str, bundle: Path, check_only: bool) -> None:
+    """Копирует `languages/<slug>/templates/` в `<bundle>/templates/` как есть.
+
+    Шаблоны — файлы для копирования (csproj, ps1, config), а не этапы: они не клеятся
+    в references и не проходят подстановку плейсхолдеров — `{Context}` в имени файла
+    и в коде остаётся литералом для ручной замены.
+    """
+    source = LANGUAGES_DIR / slug / TEMPLATES_DIR_NAME
+    if not source.is_dir():
+        return
+    if check_only:
+        return
+    shutil.copytree(source, bundle / TEMPLATES_DIR_NAME, dirs_exist_ok=True)
 
 
 def zip_bundle(name: str, bundle: Path, target: Path) -> None:
