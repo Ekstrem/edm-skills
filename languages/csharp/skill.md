@@ -142,10 +142,13 @@ optimistic concurrency (ExpectedVersion), outbox, Kafka/Cqrs/Ceqrs, snapshots.
 6. **Тест-стек**: InMemory `WebApplicationFactory` для быстрых сценариев; env-var
    fallback без Docker; `--artifacts-path` против зомби-testhost; обязательный тест
    `incremental == rebuild` для проекций; в песочнице — `xunit.console` (S6, см. `templates/`).
-7. **Тестовая фабрика задаёт content root явно.** `WebApplicationFactory<Program>` без
-   `UseSolutionRelativeContentRoot`/явного пути ищет `{Context}.Api` по расположению `.sln`
-   и падает `DirectoryNotFoundException` там, где проект лежит в `src/`. Зелёные тесты
-   на машине автора не должны зависеть от формы дерева каталогов.
+7. **Тестовая фабрика задаёт content root явно — абсолютным путём от сборки тестов.**
+   По умолчанию `WebApplicationFactory<Program>` ищет `{Context}.sln` вверх по дереву и
+   падает `DirectoryNotFoundException` там, где дерево другое. `UseSolutionRelativeContentRoot`
+   НЕ подходит — он тоже ищет `.sln` и зависимость сохраняет. Бери
+   `templates/test-host/{Context}WebApplicationFactory.cs`: `UseContentRoot` с подъёмом до
+   каталога, где лежит `{Context}.Api.csproj`. Проверяй в двух раскладках
+   (`bin/Release/net8.0` и `-p:OutDir=bin/Release8`) — вторая ловит неверный подсчёт уровней.
 8. **Подмена версии из кэша — ошибка.** `NU1603` («взята ближайшая версия») в
    `Directory.Build.props` как `WarningsAsErrors` — единственный способ, который ловит
    подмену всегда (проверено: `-warnaserror` у restore забывают, `--locked-mode` без
@@ -161,6 +164,7 @@ optimistic concurrency (ExpectedVersion), outbox, Kafka/Cqrs/Ceqrs, snapshots.
 | `templates/test-runner-xunit2/` | **Существующие** проекты на xUnit 2 + `Microsoft.NET.Test.Sdk`. `tools/TestRunner` (2 файла) запускает `xunit.console.dll` из кэша NuGet по `deps.json` тестовой сборки: `dotnet run --project tools/TestRunner -- src/X.Tests/bin/Release/net8.0/X.Tests.dll`. Отчёт — в `TestResults` рядом со сборкой, код 1 при падении. Тестовые проекты не меняются, `dotnet test` в CI продолжает работать |
 | `templates/test-runner-v3/` | **Новые** тестовые проекты: `xunit.v3` + `<OutputType>Exe</OutputType>`, запуск как обычное приложение (`dotnet run`), без VSTest/testhost. Предпочтительный вариант для новой генерации |
 | `templates/api-probe/` | Шаг «разведка API» до кода: один запуск печатает фактические публичные сигнатуры `DigiTFactory.Libraries` → `docs/library-api.md`. `search <подстрока>` печатает похожие имена при промахе. Версии пакетов — в `ApiProbe.csproj`, обновляй при бампе библиотек |
+| `templates/test-host/` | Тестовая фабрика с явным content root (`{Context}WebApplicationFactory.cs`): замена голому `IClassFixture<WebApplicationFactory<Program>>`, у которого скрытая зависимость от расположения `.sln` |
 | `templates/nuget-offline.config` + `Directory.Build.nuget-offline.props` | Только если restore падает с `NU1301` (нет сети до nuget.org). **Только вместе**: props превращает `NU1603` в ошибку. По умолчанию не нужны — пакеты DTF на nuget.org есть |
 
 Правило: перед тем как писать свой пробник/раннер/конфиг — возьми шаблон. Своя реализация
