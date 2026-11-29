@@ -142,13 +142,19 @@ optimistic concurrency (ExpectedVersion), outbox, Kafka/Cqrs/Ceqrs, snapshots.
 6. **Тест-стек**: InMemory `WebApplicationFactory` для быстрых сценариев; env-var
    fallback без Docker; `--artifacts-path` против зомби-testhost; обязательный тест
    `incremental == rebuild` для проекций; в песочнице — `xunit.console` (S6, см. `templates/`).
-7. **Тестовая фабрика задаёт content root явно — абсолютным путём от сборки тестов.**
-   По умолчанию `WebApplicationFactory<Program>` ищет `{Context}.sln` вверх по дереву и
-   падает `DirectoryNotFoundException` там, где дерево другое. `UseSolutionRelativeContentRoot`
-   НЕ подходит — он тоже ищет `.sln` и зависимость сохраняет. Бери
-   `templates/test-host/{Context}WebApplicationFactory.cs`: `UseContentRoot` с подъёмом до
-   каталога, где лежит `{Context}.Api.csproj`. Проверяй в двух раскладках
-   (`bin/Release/net8.0` и `-p:OutDir=bin/Release8`) — вторая ловит неверный подсчёт уровней.
+7. **Content root тестовой фабрики задаётся явно, и в дереве обязан быть `.sln`.**
+   По умолчанию `WebApplicationFactory<Program>` берёт content root **от каталога решения** и ждёт
+   там папку `{Context}.Api` — при другой вложенности (`src/…`) путь неверен. Бери
+   `templates/test-host/{Context}WebApplicationFactory.cs`: `UseContentRoot` с подъёмом до каталога,
+   где лежит `{Context}.Api.csproj`. Проверяй в двух раскладках (`bin/Release/net8.0` и
+   `-p:OutDir=bin/Release8`) — вторая ловит неверный подсчёт уровней.
+   **Ограничение (проверено на Mvc.Testing 8.0.x):** если выше тестового проекта нет **ни одного**
+   `.sln`, фабрика бросает `InvalidOperationException: Solution root could not be located` раньше,
+   чем выполнится `UseContentRoot`; переопределения `CreateHostBuilder`/`SetContentRoot`/`CreateHost`
+   это не обходят. Требование к репозиторию: решение существует (`dotnet new sln`). Отсутствие `.sln` —
+   дефект репозитория, не фабрики. Конфиг через `WithWebHostBuilder(ConfigureAppConfiguration)` доходит
+   до `builder.Configuration` в `Program.Main` (проверено, в т.ч. с Autofac) — «не попадает в хост»
+   вердиктом не является, причину ищи измерением (например `JwtBearerEvents`).
 8. **Подмена версии из кэша — ошибка.** `NU1603` («взята ближайшая версия») в
    `Directory.Build.props` как `WarningsAsErrors` — единственный способ, который ловит
    подмену всегда (проверено: `-warnaserror` у restore забывают, `--locked-mode` без

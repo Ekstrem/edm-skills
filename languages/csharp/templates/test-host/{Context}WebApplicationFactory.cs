@@ -1,14 +1,27 @@
-// Тестовый хост: content root задаётся ЯВНО, абсолютным путём от сборки тестов.
+// Тестовый хост с ЯВНО заданным content root — абсолютным путём от сборки тестов.
 //
-// Зачем: по умолчанию WebApplicationFactory ищет {Context}.sln вверх по дереву и от него
-// вычисляет путь к {Context}.Api. Это скрытая зависимость от формы дерева — на другой
-// машине или при другом способе сборки падает DirectoryNotFoundException, а «зелёные»
-// тесты автора не воспроизводятся (случай GPT6.2A: 14 из 20 интеграционных тестов).
+// ЧТО ЭТО РЕШАЕТ (проверено экспериментом, Mvc.Testing 8.0.x):
+//   По умолчанию фабрика берёт content root ОТ КАТАЛОГА РЕШЕНИЯ: находит ближайший *.sln вверх по
+//   дереву и ждёт там папку с именем сборки точки входа ({Context}.Api). Если проект лежит в src/,
+//   а не в корне решения, путь получается неверный -> DirectoryNotFoundException / неверный appsettings.
+//   Здесь путь вычисляется от сборки тестов до каталога, где лежит {Context}.Api.csproj, — форма
+//   вложенности (src/, src/Api/ и т.п.) больше не важна.
 //
-// UseSolutionRelativeContentRoot НЕ подходит: он тоже ищет .sln и зависимость сохраняет.
+// ЧТО ЭТО НЕ РЕШАЕТ (та же проверка):
+//   WebApplicationFactory.ConfigureHostBuilder вызывает внутренний SetContentRoot ДО ConfigureWebHost.
+//   Если НИ ОДНОГО *.sln нет вверх по дереву, он бросает InvalidOperationException
+//   «Solution root could not be located» раньше, чем выполнится этот UseContentRoot.
+//   Переопределения это не обходят: CreateHostBuilder для minimal hosting возвращает null,
+//   SetContentRoot не виртуальный, CreateHost вызывается позже.
 //
-// Использование: скопируйте в {Context}.IntegrationTests/Infrastructure/, замените {Context}.
+//   => ТРЕБОВАНИЕ К ДЕРЕВУ: файл решения (*.sln) обязан существовать где-то выше тестового проекта.
+//      Это нормальное состояние любого репозитория (dotnet new sln / VS / rider создают его).
+//      Если его нет — это дефект репозитория, а не тестовой фабрики: создай решение.
+//
+// Использование: скопируйте в {Context}.IntegrationTests/, замените {Context},
 // IClassFixture<{Context}WebApplicationFactory> вместо IClassFixture<WebApplicationFactory<Program>>.
+// Конфигурацию (строки подключения, test-auth) передавайте через WithWebHostBuilder(ConfigureAppConfiguration)
+// — она ДОХОДИТ до builder.Configuration в Program.Main (проверено, в т.ч. с AutofacServiceProviderFactory).
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -17,13 +30,12 @@ public sealed class {Context}WebApplicationFactory : WebApplicationFactory<Progr
 {
     /// <summary>
     /// Абсолютный путь к каталогу проекта {Context}.Api, вычисленный ОТ СБОРКИ ТЕСТОВ.
-    /// Единственная зависимость: тесты и Api лежат в одном каталоге src/.
+    /// Единственная зависимость: тесты и Api лежат в одном каталоге (обычно общий src/).
     /// </summary>
     public static string ResolveApiContentRoot()
     {
-        // Идём вверх, пока не найдём каталог, где лежит {Context}.Api.csproj.
-        // Не привязываемся к числу уровней: OutDir может отличаться от bin/Release/net8.0/
-        // (например -p:OutDir=bin/Release8/), и подсчёт «4 уровня» молча даст неверный путь.
+        // Идём вверх, пока не найдём каталог, где лежит {Context}.Api.csproj — не привязываемся к числу
+        // уровней: OutDir может отличаться от bin/Release/net8.0/ (например -p:OutDir=bin/Release8/).
         var dir = new DirectoryInfo(Path.GetDirectoryName(typeof({Context}WebApplicationFactory).Assembly.Location)!);
         for (var i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
         {
