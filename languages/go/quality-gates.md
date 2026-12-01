@@ -23,7 +23,7 @@
 | GO-QG-009 | Persistence contracts проверены на **реальном PostgreSQL**, без skip | Отдельный integration job, новая пустая БД, JSONB/NULL/Unicode/int64/UTC, concurrency, cleanup с проверкой удаления |
 | GO-QG-010 | Сгенерированный поддерживаемый профиль работает end-to-end | Запуск Single + Full ES + PostgreSQL + InMemory на чистой БД: все command/query endpoints, durable row, replay, projection, Rebuild |
 | GO-QG-011 | Код и ошибки идиоматичны для Go | `gofmt`, `go vet`, `go build`; `context.Context` пропущен, ошибки обёрнуты `%w`, нет fire-and-forget для durable path |
-| GO-QG-012 | Обязательные CI checks доказывают выполнение тестов, no-skip, race и real PG | Required PR checks без `continue-on-error`; JSON manifest validator, отдельный `-race`, отдельный integration job |
+| GO-QG-012 | Обязательные CI checks доказывают выполнение тестов, no-skip, race и real infrastructure | Required PR checks без `continue-on-error`; JSON manifest validator, отдельный `-race`, отдельные PostgreSQL/Redis/Mongo/Kafka/Scylla jobs |
 
 ## GO-QG-002 — durable до ответа, ошибки не исчезают
 
@@ -140,8 +140,8 @@ cleanup закрывает pool, удаляет БД и запросом под�
 Затем собери и запусти именно сгенерированный сервис, а не только library fixtures. Единственный
 Core-профиль сейчас — Single + FullEventSourcing + PostgreSQL + InMemory. На новой БД выполни
 все canvas commands/queries через HTTP, убедись в durable event row и Read Model, проверь replay
-на следующей команде и clean Rebuild. Snapshot/StateOnly, Redis/Scylla, Kafka/Postgres bus,
-Cqrs/Ceqrs этот gate не закрывают и остаются unsupported.
+на следующей команде и clean Rebuild. Snapshot/StateOnly, Redis/Scylla, Kafka/Postgres bus имеют собственные
+experimental gates и **не закрывают** этот Full ES Core gate; Cqrs/Ceqrs остаются unsupported.
 
 ## GO-QG-011/012 — обязательные команды и CI
 
@@ -169,8 +169,8 @@ go test -tags=integration -count=1 ./...
 packages или используй `./...`, но не выбрасывай tagged tests из CI.
 
 Текущий workflow библиотеки также содержит отдельные required jobs для Redis, Mongo replica set, Kafka KRaft
-и Scylla; release зависит от них. Это конфигурация обязательных real-service gates, а не свидетельство
-уже выполненного hosted PASS. Локальные broker/DB-результаты указываются отдельно от compile-only проверок.
+и Scylla; release зависит от них. Наличие job не является PASS: фактический зелёный run и его точный SHA
+фиксируются в review report. Локальные и hosted результаты указываются отдельно от compile-only проверок.
 
 `verify`, `race` и `postgres-integration` (или эквивалентно названные сервисные jobs) обязательны
 для PR. Нельзя использовать `continue-on-error`, `|| true`, необязательный manual-only запуск,
