@@ -49,3 +49,14 @@ kotlin:
   - deployment-profiles
   - integration-tests
   - roadmap
+
+rust:
+  - ceqrs-data-flows
+  - implementation-guide
+  - deployment-profiles
+  - github-actions
+  - domain-tests
+  - integration-tests
+  - quality-gates
+  - library-known-issues
+  - roadmap

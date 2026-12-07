@@ -11,19 +11,31 @@ graph LR
     B1[languages/csharp/*.md] --> C
     B2[languages/go/*.md] --> C
     B3[languages/kotlin/*.md] --> C
+    B4[languages/rust/*.md] --> C
     C --> D1[output/edm-net.md]
     C --> D2[output/edm-go.md]
     C --> D3[output/edm-kotlin.md]
+    C --> D4[output/edm-rust.md]
     D1 --> E[GitHub Actions: artifacts]
     D2 --> E
     D3 --> E
+    D4 --> E
     E --> F[GitHub Release по тегу v*]
     E --> G[publish в репозитории скиллов]
 ```
 
+## Поддерживаемые языки
+
+| Ключ | Навык | Единый артефакт |
+|------|-------|-----------------|
+| `csharp` | `edm-net` | `output/edm-net.md` |
+| `go` | `edm-go` | `output/edm-go.md` |
+| `kotlin` | `edm-kotlin` | `output/edm-kotlin.md` |
+| `rust` | `edm-rust` | `output/edm-rust.md` |
+
 ## Как собирается
 
-Из одного набора этапов получаются два вида вывода:
+Из одного набора этапов получаются три вида вывода:
 
 | Вывод | Что это | Для кого |
 |-------|---------|----------|
@@ -46,6 +58,7 @@ graph LR
 ```bash
 python scripts/build.py          # все языки: .md + пакеты + DSH-плагины + zip
 python scripts/build.py go       # только Go
+python scripts/build.py rust     # только Rust
 python scripts/build.py --check  # проверка без записи файлов
 ```
 
