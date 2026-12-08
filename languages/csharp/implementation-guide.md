@@ -306,19 +306,36 @@ builder.Services.AddEventStoreRebuild<I{Context}>();
 
 ## Слой Api — контроллеры и DI
 
+Команды и запросы разносятся по двум контроллерам — это инфраструктурное
+решение для CEQRS: `/api/command` → write-ноды, `/api/query` → read-реплики,
+без разбора тела запроса на балансировщике.
+
 ```csharp
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
+// Команды — все POST/PUT/DELETE
 [ApiController]
-[Route("api/[controller]")]
-public class {Context}Controller : ControllerBase
+[Route("api/command")]
+public class CommandController : ControllerBase
 {
     private readonly IMediator _mediator;
     // POST → IMediator.Send(command) → Ok/BadRequest
+}
+
+// Запросы — все GET
+[ApiController]
+[Route("api/query")]
+public class QueryController : ControllerBase
+{
+    private readonly IMediator _mediator;
     // GET  → IMediator.Send(query) → Ok
 }
 ```
+
+Внутренние контроллеры (межсервисные, не пользовательские) —
+`Internal{Context}Controller`, например `InternalJournalController`.
+Нейминг контроллера по имени контекста (`JournalController`) запрещён QG-410.
 
 ### Program.cs — DI регистрация
 ```csharp
