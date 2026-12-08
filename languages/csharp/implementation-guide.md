@@ -314,7 +314,7 @@ builder.Services.AddEventStoreRebuild<I{Context}>();
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
-// Команды — все POST/PUT/DELETE
+// Команды — все POST
 [ApiController]
 [Route("api/command")]
 public class CommandController : ControllerBase

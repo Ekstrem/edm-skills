@@ -30,7 +30,7 @@
 | QG-306 | Проекция пишет/читает через store | проекция пишет через `IReadModelStore.UpsertAsync`, читает через `IReadRepository.GetByIdAsync`; surrogate `Id` (не composite PK) |
 | QG-307 | Rebuild == incremental | `EventStoreRebuildService` + `IEventProjector`; результат Rebuild обязан совпадать с incremental-проекцией |
 | QG-311 | Типизированная сериализация VO | `IValueObjectSerializer` вместо `JsonSerializer.Serialize` |
-| QG-410 | REST-контроллеры — Command и Query | `CommandController` (`/api/command`, POST/PUT/DELETE) и `QueryController` (`/api/query`, GET); дополнительные контроллеры только `Internal*Controller`. Анализатор QG410 |
+| QG-410 | REST-контроллеры — Command и Query | `CommandController` (`/api/command`, POST) и `QueryController` (`/api/query`, GET); дополнительные контроллеры только `Internal*Controller`. Анализатор QG410 |
 | QG-612 | Без sync-over-async | никаких `.Result` / `.Wait()` / `.GetAwaiter().GetResult()` — только `async`/`await` |
 | QG-614 | Health check | `AddHealthChecks()` + `MapHealthChecks("/health")` вместо самодельного эндпоинта |
 | QG-615 | Один тип — один файл | один top-level public/internal тип на файл; имя файла `TypeName.cs`; nested/file-local и partial companion filenames разрешены. Анализатор QG615 |
