@@ -11,6 +11,10 @@
 уже доступен транзитивно. После подключения проверь анализатор **намеренным нарушением** —
 он обязан упасть на сборке; если не упал — анализатор не подключён.
 
+Для полного набора QG используй один bundle
+`DigiTFactory.Libraries.Analyzers.Master` (все QG + QG-619); отдельные `Analyzers.*`
+остаются для узкого набора правил.
+
 ## Каталог QG
 
 | QG | Требование | Эталонное решение |
@@ -37,6 +41,7 @@
 | QG-616 | Материализованный контракт на границе | метод принимает `IReadOnlyCollection<T>`/`IReadOnlyList<T>`; `ToList()` — на границе вызова, не внутри helper. Анализатор QG616 |
 | QG-617 | Библиотечный пакет без чужих analyzer DLL | не-analyzer nupkg не содержит `analyzers/**`; QG подключаются явными `Analyzers.* PackageReference`. Гейт `check_library_package.py` |
 | QG-618 | Один микросервис = один ограниченный контекст | все проекты в `src/` имеют один префикс контекста; обязательные слои `{Context}.{Api, Application, Domain, DomainServices, InternalContracts, Storage, Domain.Tests, IntegrationTests}`. Проверка `structure.yaml` + `check_structure.py` (копируются в корень сервиса из `templates/`) |
+| QG-619 | Маркер `I{Context}` соответствует микросервису | `I{Context} : IBoundedContext` находится в `BC-{Context}/src/{Context}.Domain`; assembly и каталог не расходятся. Анализатор QG619 в `Analyzers.Master` |
 | QG-701 | Нейминг тестов | имя теста `Method_When_Should` (минимум два `_`) |
 | QG-702 | Покрытие агрегата | `AggregateCoverage.Verify<T>` + `VerifyInvariants` в Domain.Tests |
 | QG-706 | Self-hosted API suite | анализатор QG706 (наличие `WebApplicationFactory`): каждый command/query endpoint happy + негатив, owner из token; scope — канонический путь `BC-{X}/src/{X}.IntegrationTests` |
