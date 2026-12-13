@@ -6,6 +6,11 @@
 обязаны иметь один и тот же префикс контекста. Два разных префикса
 (например `Journal.*` и `Catalog.*` в одном `src/`) — нарушение.
 
+УСТАНОВКА В СЕРВИС (QG-618): скопируйте `structure.yaml` и `check_structure.py`
+в корень микросервиса рядом (оба файла, соседями). Тогда запуск без --schema
+находит схему автоматически. Файл структуры — исполняемая копия нормы; сама
+норма QG-618 описана в каталоге QG (quality-gates.md).
+
 Запуск:
     python check_structure.py                      # сканирует текущий каталог
     python check_structure.py --root <микросервис>
@@ -235,7 +240,13 @@ def main(argv=None) -> int:
         return selftest()
 
     root = Path(args.root).resolve()
-    schema_path = Path(args.schema) if args.schema else root / SCHEMA_NAME
+    # Default: схема лежит рядом со скриптом (templates/structure.yaml). При
+    # копировании в корень сервиса оба файла кладутся вместе — ищется соседом.
+    schema_path = (
+        Path(args.schema).resolve()
+        if args.schema
+        else Path(__file__).resolve().with_name(SCHEMA_NAME)
+    )
     if not schema_path.is_file():
         print(f"::error::check_structure: нет {schema_path}")
         return 2

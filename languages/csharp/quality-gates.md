@@ -36,6 +36,7 @@
 | QG-615 | Один тип — один файл | один top-level public/internal тип на файл; имя файла `TypeName.cs`; nested/file-local и partial companion filenames разрешены. Анализатор QG615 |
 | QG-616 | Материализованный контракт на границе | метод принимает `IReadOnlyCollection<T>`/`IReadOnlyList<T>`; `ToList()` — на границе вызова, не внутри helper. Анализатор QG616 |
 | QG-617 | Библиотечный пакет без чужих analyzer DLL | не-analyzer nupkg не содержит `analyzers/**`; QG подключаются явными `Analyzers.* PackageReference`. Гейт `check_library_package.py` |
+| QG-618 | Один микросервис = один ограниченный контекст | все проекты в `src/` имеют один префикс контекста; обязательные слои `{Context}.{Api, Application, Domain, DomainServices, InternalContracts, Storage, Domain.Tests, IntegrationTests}`. Проверка `structure.yaml` + `check_structure.py` (копируются в корень сервиса из `templates/`) |
 | QG-701 | Нейминг тестов | имя теста `Method_When_Should` (минимум два `_`) |
 | QG-702 | Покрытие агрегата | `AggregateCoverage.Verify<T>` + `VerifyInvariants` в Domain.Tests |
 | QG-706 | Self-hosted API suite | анализатор QG706 (наличие `WebApplicationFactory`): каждый command/query endpoint happy + негатив, owner из token; scope — канонический путь `BC-{X}/src/{X}.IntegrationTests` |
