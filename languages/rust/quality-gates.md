@@ -149,6 +149,8 @@
 | 615 | ревью | один тип на файл |
 | 616 | N/A | нет lazy `IEnumerable` |
 | 617 | N/A | линты — clippy/dtf-lints, не DLL |
+| 618 | lint | `structure.yaml` + `check_structure.py`: один BC, 8 обязательных слоёв |
+| 619 | тип+lint | derive-имя маркера совпадает с crate/path `BC-{Context}` |
 | 701 | ревью | имя теста `method_when_should` |
 | 702 | тест | `CoverageManifest` |
 | 704 | тест | full lifecycle на PostgreSQL |
@@ -162,16 +164,20 @@
 
 | Статус | Кол-во |
 |---|---|
-| lint | 17 |
+| lint | 18 |
 | тип | 28 |
 | тест | 24 |
 | ревью | 21 |
 | N/A | 11 |
-| **итого** | **100** |
+| **итого** | **102** |
 
 Неприменимые (11): QG-201 (MediatR), 313 (DI-scope), 405 (MassTransit), 409
 (DeploymentRole), 609 (IHttpClientFactory), 610 (EF Core), 616 (lazy `IEnumerable`),
 617 (analyzer-DLL в пакете) — конструкций нет в Rust, аналог зафиксирован в матрице.
+
+Новые правила (2026-12-13): QG-618 — один BC = один микросервис + 8 обязательных
+слоёв (structure.yaml/check_structure.py); QG-619 — маркер контекста соответствует
+`BC-{Context}` (в Rust: имя derive-маркера совпадает с crate/path).
 
 ---
 
