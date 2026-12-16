@@ -1,158 +1,253 @@
 # Тесты домена
 
-## Назначение
+> Примеры соответствуют **current-worktree** API `DigiTFactory.Go.Libraries`, а не заявлению о
+> published release. Они используют условную доменную операцию `RenameOrder` из
+> `implementation-guide.md`; реальные имена, инварианты и переходы берутся только из канвасов.
 
-Unit-тесты проверяют бизнес-логику агрегата без инфраструктуры.
-Файлы: `test/aggregate_test.go`, `test/builders.go`.
+## Назначение и расположение
 
-## Структура
+Domain unit tests проверяют обычные бизнес-операции без PostgreSQL, EventBus, HTTP и
+`AggregateExecutor`. Executor с repository/publish dependencies проверяется отдельными application и
+integration tests; он не должен превращать доменный тест в инфраструктурный.
 
+Тесты и helpers **co-located** с доменным пакетом. Не создавай отдельный `test/aggregate_test.go` или
+`test/builders.go`:
+
+```text
+internal/domain/
+├── order.go                 # VO, model, operations, specifications
+├── order_test.go            # operations, invariants, state-machine paths
+└── order_test_helpers_test.go  # optional; только test fixtures/assert helpers
 ```
-test/
-├── aggregate_test.go     # Тестовые сценарии
-└── builders.go           # Builder-ы для создания тестовых данных
-```
 
-## Builders (test/builders.go)
+Имя helper-файла должно заканчиваться на `_test.go`, чтобы helpers не попали в production package.
+Допустимы `package domain` для white-box tests или `package domain_test` для public-contract tests;
+выбери один подход осознанно и используй корректные imports.
 
-Builders создают тестовые данные для каждой операции агрегата.
+## Матрица обязательных сценариев
+
+| Источник | Что генерировать |
+|---|---|
+| Handled Commands / операции агрегата | Минимум один happy path на **каждую** операцию; дополнительные допустимые ветки и warnings по контракту |
+| Enforced Invariants / specifications | Отказ **каждого** assertion/invariant с проверкой `Exception`, причины и отсутствия применимого результата; отдельно `WithWarnings`, если это warning-specification |
+| State Transitions | Каждый разрешённый переход и каждый запрещённый переход; сквозные paths для каждого lifecycle-сценария |
+| Границы VO | Пустые/Unicode/int64/NULL-семантику, если они входят в доменный контракт |
+
+Нельзя ограничиться одним общим happy path или проверять только `Result()` у одной операции. Для отказа
+проверяй конкретную причину и, где это важно, что состояние/изменённые VO не выдаются за успешные.
+
+## Happy path операции и две версии события
+
+Пример использует standard `testing`, без обязательной зависимости от testify. Явный
+`NewCommandToAggregate(token, commandName, subjectName, version)` делает версии детерминированными:
+acted-on=100, resulting=101.
 
 ```go
-package test
+package domain
 
 import (
-    "github.com/google/uuid"
-    "{module}/internal/domain"
-    "github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/events"
-    "github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/tacticalpatterns"
+	"testing"
+
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/events"
+	seedresult "github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/result"
+	"github.com/google/uuid"
 )
 
-// Scope и Aggregate — переиспользуемые
-func newScope() *domain.{Context}Scope {
-    return &domain.{Context}Scope{}
+func TestRenameOrderSuccess(t *testing.T) {
+	id := uuid.New()
+	actedOn := NewOrderAnemicModel(
+		id,
+		100,
+		uuid.New(),
+		"PreviousOperation",
+		SubjectOrder,
+		map[string]any{VoState: &OrderState{DisplayName: "Before"}},
+	)
+	metadata := events.NewCommandToAggregate(
+		uuid.New(),
+		OpRenameOrder,
+		SubjectOrder,
+		101,
+	)
+
+	got := RenameOrder(actedOn, RenameOrderCommand{
+		AggregateID:      id,
+		CorrelationToken: metadata.CorrelationToken(),
+		DisplayName:      "After",
+	}, metadata)
+
+	resulting := requireOrderSuccess(t, got)
+	state, ok := resulting.State()
+	if !ok || state.DisplayName != "After" {
+		t.Fatalf("resulting state = %#v, ok=%v; want display name After", state, ok)
+	}
+	if actedOn.Version() != 100 {
+		t.Fatalf("acted-on version mutated to %d", actedOn.Version())
+	}
+	before, _ := actedOn.State()
+	if before.DisplayName != "Before" {
+		t.Fatalf("acted-on VO mutated to %q", before.DisplayName)
+	}
+
+	event, err := events.NewDomainEventFromResultChecked(got)
+	if err != nil {
+		t.Fatalf("NewDomainEventFromResultChecked() error = %v", err)
+	}
+	if event.Version() != 100 {
+		t.Errorf("event acted-on version = %d, want 100", event.Version())
+	}
+	if event.Command == nil || event.Command.Version() != 101 {
+		t.Errorf("event resulting command version = %#v, want 101", event.Command)
+	}
 }
 
-func newAggregate() *tacticalpatterns.Aggregate {
-    return tacticalpatterns.NewAggregate(newScope())
-}
-
-// Builder для каждой операции
-func build{Command}Model(id uuid.UUID) *domain.{Context}AnemicModel {
-    vos := map[string]any{
-        domain.VoRoot:    domain.{Context}Root{UserId: uuid.New(), SessionId: 1},
-        domain.VoMessage: domain.{Context}Message{Type: 0, Text: "Test message"},
-    }
-    return domain.New{Context}AnemicModel(id, 0, uuid.Nil, "", "", vos)
-}
-
-func build{Command}Cmd() *events.CommandToAggregateData {
-    return events.NewCommandToAggregateNow(uuid.New(), 0, domain.Op{Command}, "Subject")
-}
-
-// Helpers для цепочек операций
-func executeOperation(agg *tacticalpatterns.Aggregate, opName string, model tacticalpatterns.AnemicModel, cmd *events.CommandToAggregateData) *result.AggregateResult {
-    scope := newScope()
-    op := agg.Operations[opName]
-    return op.Handle(model, cmd, scope)
+func requireOrderSuccess(t *testing.T, got *seedresult.AggregateResult) *OrderAnemicModel {
+	t.Helper()
+	if got == nil {
+		t.Fatal("operation returned nil result")
+	}
+	if got.Result() != seedresult.Success {
+		t.Fatalf("operation result = %v, reasons=%v; want Success", got.Result(), got.Reasons)
+	}
+	if got.OperationData == nil {
+		t.Fatal("successful result has nil OperationData")
+	}
+	model, ok := got.OperationData.Model.(*OrderAnemicModel)
+	if !ok || model == nil {
+		t.Fatalf("resulting model type = %T, want non-nil *OrderAnemicModel", got.OperationData.Model)
+	}
+	return model
 }
 ```
 
-## Тестовые сценарии (test/aggregate_test.go)
+Не добавляй второй числовой аргумент в `NewCommandToAggregateNow`: текущая сигнатура принимает ровно
+`(correlationToken, commandName, subjectName)`. Для фиксированной версии используй четырёхаргументный
+`NewCommandToAggregate`, как выше.
 
-### Паттерн теста
+## Отдельный тест каждого инварианта
+
+Тест идёт через публичную операцию, чтобы доказать не только метод specification, но и её фактическое
+подключение к операции и severity.
 
 ```go
-func Test{Command}_Success(t *testing.T) {
-    // Arrange
-    id := uuid.New()
-    agg := newAggregate()
-    model := build{Command}Model(id)
-    cmd := build{Command}Cmd()
+package domain
 
-    // Act
-    res := executeOperation(agg, domain.Op{Command}, model, cmd)
+import (
+	"testing"
 
-    // Assert
-    assert.Equal(t, result.Success, res.Result())
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/events"
+	seedresult "github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/result"
+	"github.com/google/uuid"
+)
+
+func TestRenameOrderRejectsBlankDisplayName(t *testing.T) {
+	id := uuid.New()
+	actedOn := NewOrderAnemicModel(
+		id,
+		100,
+		uuid.New(),
+		"PreviousOperation",
+		SubjectOrder,
+		map[string]any{VoState: &OrderState{DisplayName: "Before"}},
+	)
+	metadata := events.NewCommandToAggregate(uuid.New(), OpRenameOrder, SubjectOrder, 101)
+
+	got := RenameOrder(actedOn, RenameOrderCommand{
+		AggregateID:      id,
+		CorrelationToken: metadata.CorrelationToken(),
+		DisplayName:      " \t ",
+	}, metadata)
+
+	if got == nil {
+		t.Fatal("operation returned nil result")
+	}
+	if got.Result() != seedresult.Exception {
+		t.Fatalf("operation result = %v, want Exception", got.Result())
+	}
+	if got.Reason() != (DisplayNameRequired{}).Reason() {
+		t.Fatalf("failure reason = %q, want %q", got.Reason(), (DisplayNameRequired{}).Reason())
+	}
 }
 ```
 
-### Обязательные сценарии
+Для остальных спецификаций создай отдельные `Test{Operation}_{Invariant}_...`, а не один тест, где
+одновременно нарушено несколько правил и неизвестно, какое сработало. Если specification имеет
+нестандартную логику, добавь и узкий unit test самой specification, но не вместо operation-level test.
 
-Из артефактов проектирования генерируются следующие тесты:
+## State machine: каждый Step получает previous result
 
-#### 1. Happy path каждой операции
-
-Из секции 6 (Handled Commands) Aggregate Canvas — по одному тесту на каждую команду:
-
-```go
-func TestSubscriberRequestQuestion_Success(t *testing.T) { ... }
-func TestOperatorDequeueRequest_Success(t *testing.T) { ... }
-func TestOperatorRepliedToMessage_Success(t *testing.T) { ... }
-func TestSessionEndingByTrigger_Success(t *testing.T) { ... }
-```
-
-#### 2. Провал каждого инварианта
-
-Из секции 4 (Enforced Invariants) — тест на отказ:
+В цепочке начальную модель создают один раз. После каждого шага следующий acted-on — это именно
+`previous.OperationData.Model` после проверки типа, а не новый вызов builder с версией, угаданной
+вручную. Ниже две операции переименования показывают только механику передачи состояния; для реального
+lifecycle вместо них подставь последовательные операции и ожидаемые состояния из State Transitions
+канваса, ничего не добавляя к домену.
 
 ```go
-func TestSubscriberRequestQuestion_OnExistingAggregate_Fails(t *testing.T) {
-    // Arrange: создать агрегат с version > 0
-    id := uuid.New()
-    agg := newAggregate()
-    model := buildSubscriberRequestQuestionModel(id)
-    // подменить version на > 0 чтобы эмулировать существующий агрегат
-    existingModel := domain.New{Context}AnemicModel(id, 1, uuid.New(), "prev", "prev", model.GetValueObjects())
-    cmd := buildSubscriberRequestQuestionCmd()
+package domain
 
-    // Act
-    res := executeOperation(agg, domain.OpSubscriberRequestQuestion, existingModel, cmd)
+import (
+	"testing"
 
-    // Assert
-    assert.Equal(t, result.Exception, res.Result())
-    assert.Contains(t, res.Reason(), "допустим только для нового агрегата")
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/events"
+	"github.com/google/uuid"
+)
+
+func TestStateMachinePathUsesPreviousResult(t *testing.T) {
+	id := uuid.New()
+	current := NewEmptyOrderAnemicModel(id)
+
+	firstMetadata := events.NewCommandToAggregate(uuid.New(), OpRenameOrder, SubjectOrder, 101)
+	first := RenameOrder(current, RenameOrderCommand{
+		AggregateID:      id,
+		CorrelationToken: firstMetadata.CorrelationToken(),
+		DisplayName:      "First state",
+	}, firstMetadata)
+	current = requireOrderSuccess(t, first)
+	if current.Version() != 101 {
+		t.Fatalf("first resulting version = %d, want 101", current.Version())
+	}
+
+	secondMetadata := events.NewCommandToAggregate(uuid.New(), OpRenameOrder, SubjectOrder, 102)
+	second := RenameOrder(current, RenameOrderCommand{
+		AggregateID:      id,
+		CorrelationToken: secondMetadata.CorrelationToken(),
+		DisplayName:      "Second state",
+	}, secondMetadata)
+	current = requireOrderSuccess(t, second)
+
+	state, ok := current.State()
+	if !ok || state.DisplayName != "Second state" || current.Version() != 102 {
+		t.Fatalf("final state = %#v, version=%d, ok=%v", state, current.Version(), ok)
+	}
+	if second.OperationData.Aggregate != first.OperationData.Model {
+		t.Fatal("second step did not receive the exact model returned by the first step")
+	}
 }
 ```
 
-#### 3. Цепочка операций (state machine)
+Для каждого реального state-machine path повторяй этот принцип:
 
-Из секции 3 (State Transitions) — сквозной тест:
+1. `current` инициализируется только до первого шага.
+2. Каждый шаг получает `current`, вычисленный из предыдущего результата.
+3. После шага проверяются status, новое состояние, версия и changed VO.
+4. Запрещённый переход начинается из состояния, полученного предыдущими законными шагами, и возвращает
+   ожидаемый `Exception`/причину; следующий шаг после неуспешной операции не выполняется как success.
+5. Не пересоздавай модель `NewOrderAnemicModel(..., 1, ...)`/`buildStepTwo()` между шагами: такой тест
+   может пройти, даже если before/after mapping или state transition сломаны.
 
-```go
-func TestFullLifecycle_QuestionToClose(t *testing.T) {
-    id := uuid.New()
-    agg := newAggregate()
-
-    // 1. Создание (New → Active)
-    model1 := buildSubscriberRequestQuestionModel(id)
-    cmd1 := buildSubscriberRequestQuestionCmd()
-    res1 := executeOperation(agg, domain.OpSubscriberRequestQuestion, model1, cmd1)
-    assert.Equal(t, result.Success, res1.Result())
-
-    // 2. Оператор берёт (Active → InProgress)
-    // ... используем changedVOs из res1 для восстановления модели
-    model2 := buildOperatorDequeueRequestModel(id, /* version */ 1)
-    cmd2 := buildOperatorDequeueRequestCmd()
-    res2 := executeOperation(agg, domain.OpOperatorDequeueRequest, model2, cmd2)
-    assert.Equal(t, result.Success, res2.Result())
-
-    // 3. Закрытие (InProgress → Closed)
-    model3 := buildSessionEndingByTriggerModel(id, /* version */ 2)
-    cmd3 := buildSessionEndingByTriggerCmd()
-    res3 := executeOperation(agg, domain.OpSessionEndingByTrigger, model3, cmd3)
-    assert.Equal(t, result.Success, res3.Result())
-}
-```
-
-## Алгоритм генерации тестов
-
-1. **Из секции 6 (Handled Commands):** каждая команда → `Test{Command}_Success`
-2. **Из секции 4 (Enforced Invariants):** каждый инвариант → `Test{Command}_{Invariant}_Fails`
-3. **Из секции 3 (State Transitions):** каждая цепочка → `TestFullLifecycle_{Scenario}`
+`AggregateExecutor` дополнительно проверяется на выбор latest model, empty factory, отсутствие publish
+для `Exception`, синхронный publish Success/WithWarnings и сохранение ошибок. Эти инфраструктурные
+сценарии не заменяют co-located domain tests.
 
 ## Запуск
 
+Из корня сгенерированного consumer module:
+
 ```bash
-go test ./test/... -v
+go test -count=1 ./internal/domain
+go test -count=1 ./...
 ```
+
+Первая команда — быстрый domain-only loop. Вторая и последующие race/real-PostgreSQL/no-skip проверки
+обязательны для окончательного gate; успешный domain-only запуск не доказывает durable write, Query,
+projection или Rebuild.

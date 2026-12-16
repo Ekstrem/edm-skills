@@ -36,6 +36,8 @@ csharp:
 
 go:
   - implementation-guide
+  - library-known-issues
+  - quality-gates
   - deployment-profiles
   - github-actions
   - domain-tests

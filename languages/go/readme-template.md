@@ -1,166 +1,149 @@
-# README — шаблон
+# README — шаблон Go-микросервиса
 
-## Назначение
-
-Каждый микросервис получает полный README.md. Генерируется из артефактов проектирования и реализации.
+> Заполняй только из реальных канвасов, кода, конфигурации и проверок. Удаляй неприменимые разделы;
+> не оставляй примерные endpoints, env, файлы или профили, которых нет в репозитории.
 
 ## Шаблон
 
-```markdown
+````markdown
 # {Context}.Go
 
-Событийно-управляемый микросервис {описание} на Go.
-Реализует **DDD**, **Event Sourcing** и **CQRS/CEQRS** с библиотекой [DigiTFactory.Go.Libraries](https://github.com/Ekstrem/DigiTFactory.Go.Libraries).
+{Назначение сервиса} на Go с DigiTFactory.Go.Libraries.
 
 [![CI](https://github.com/{owner}/{Context}.Go/actions/workflows/ci.yml/badge.svg)](https://github.com/{owner}/{Context}.Go/actions/workflows/ci.yml)
 
----
-
-## Архитектура
-
-{Диаграмма слоёв: API → Application → Domain Services → Domain → Storage}
-
----
-
 ## Домен
 
-**Bounded Context:** {Context} ({classification})
-**Агрегат:** {Aggregate} — {описание}
+- **Bounded Context:** {Context} ({classification}).
+- **Агрегат:** {Aggregate} — {описание}.
+- **Инварианты:** {из Aggregate Canvas, секция 4}.
 
-### Операции агрегата
+### Операции и жизненный цикл
 
-| Команда | Описание |
-|---------|----------|
-{Из секции 6 Aggregate Canvas}
+| Команда | Назначение | Событие |
+|---|---|---|
+| {Из секций 6–7 Aggregate Canvas} | | |
 
-### Жизненный цикл
-
-{Из секции 3 — диаграмма состояний}
-
-### Инварианты
-
-{Из секции 4}
-
----
+{Диаграмма переходов из секции 3, без выдуманных состояний.}
 
 ## API
 
-### Команды (Write Side)
+### Commands
 
-| Метод | Эндпоинт | Операция |
-|-------|----------|----------|
-{Из артефакта 3 — Command API}
+| Метод | Endpoint | Операция |
+|---|---|---|
+| {Только реально реализованные POST из Command API} | | |
 
-### Запросы (Read Side)
+### Queries
 
-| Метод | Эндпоинт | Описание |
-|-------|----------|----------|
-{Из артефакта 4 — Query API}
+| Метод | Endpoint | Источник Read Model |
+|---|---|---|
+| {Только реально реализованные GET из Query API + MV} | | |
 
-### Администрирование
+### Rebuild / administration
 
-| Метод | Эндпоинт | Описание |
-|-------|----------|----------|
-| POST | /api/admin/rebuild-projections | Пересобрать Read Model |
+{Описать только если endpoint/команда реально существует и протестирована. Иначе удалить раздел.}
 
-### Формат ответа команд
+### Ответ команды
 
-json
+{Вставить фактический JSON контракта сервиса, не нормативный пример ниже.}
+
+```json
 {
-  "aggregateId": "...",
-  "version": 1,
-  "result": "Success",
-  "reasons": [],
-  "isSuccess": true
+  "success": true,
+  "messageId": "00000000-0000-0000-0000-000000000000",
+  "reasons": []
 }
+```
 
----
+## Профиль развёртывания
 
-## Профили развёртывания
+**Выбранный профиль:** `{Single|BudgetCqrs}`.
 
-| Профиль | Процессы | Event Bus | Пропускная способность |
-|---------|----------|-----------|----------------------|
-| **Single** | 1 (All) | InMemory | Dev / демо |
-| **CQRS** | 2 (Command + Query) | PostgreSQL Outbox | Средняя нагрузка |
-| **CEQRS** | 3 (Command + Event + Query) | Kafka | Высокая нагрузка |
+| Компонент | Фактическая конфигурация |
+|---|---|
+| Command Store | {PostgreSQL FullEventSourcing; naming mode; schema} |
+| Read Store | {PostgreSQL; та же или отдельная БД; schema} |
+| Event dispatch | {InMemory; один процесс} |
+| Доказательство | {Ссылка на required generated-service E2E/PG/race job} |
 
----
+Single и BudgetCqrs — однопроцессные Core-профили. Не описывай Cqrs/Ceqrs, Kafka, Postgres Outbox,
+SnapshotAfterN, StateOnly, Redis, Scylla или Mongo как работающие, если для них нет отдельного зелёного
+контура. Для запрошенной, но ещё unsupported возможности напиши явно:
+
+> **Scaffold/unsupported:** {точное ограничение и ссылка на gate}; команды запуска пока не предоставляются.
 
 ## Конфигурация
 
-| Переменная | По умолчанию | Описание |
-|-----------|-------------|----------|
-{Из config.go — все env переменные}
+| Переменная | Обязательна | Описание |
+|---|---|---|
+| {Каждая реальная env/config переменная из кода} | | |
 
----
+Секреты не печатать и не хранить в README. Локальный `replace` для DTF.Go допустим только в явно
+помеченной dev-верификации и не включается в CI/release.
 
 ## Быстрый старт
 
 ### Локально
 
-bash
+```bash
 go build -o {ctx}-api ./cmd/{ctx}
-export COMMAND_STORE_CONNECTION="postgres://..."
+export COMMAND_STORE_CONNECTION="{реальная-переменная-и-DSN-формат}"
 ./{ctx}-api
+```
 
-### Docker Compose
+### Выбранный deployment path
 
-bash
-# Single
+{Привести ровно одну команду для фактически существующего и проверенного профиля. Примеры ниже —
+варианты, а не три команды подряд.}
+
+```bash
+# Single: только если этот файл существует и прошёл E2E
 docker compose -f docker/docker-compose.single.yml up
 
-# CQRS
-docker compose -f docker/docker-compose.cqrs.yml up
+# BudgetCqrs: только если этот файл существует и прошёл E2E
+docker compose -f docker/docker-compose.budget-cqrs.yml up
+```
 
-# CEQRS
-docker compose -f docker/docker-compose.ceqrs.yml up
+{Если используется Kubernetes, дать одну команду `kubectl apply -k` только для выбранного существующего
+overlay. Не перечислять остальные overlays и не ссылаться на несуществующие каталоги.}
 
-### Kubernetes (одной командой)
+## Проверка
 
-bash
-kubectl apply -k k8s/overlays/single
-kubectl apply -k k8s/overlays/cqrs
-kubectl apply -k k8s/overlays/ceqrs
+```bash
+gofmt -l .
+go vet ./...
+go build ./...
+go test -count=1 ./...
+CGO_ENABLED=1 go test -race -count=1 ./...
+# Выполняется на новой временной PostgreSQL 16 БД; отсутствие PG = FAIL, не skip:
+go test -tags=integration -count=1 ./...
+```
 
----
+Добавь ссылку на обязательный generated-service E2E: command → durable Event Store → replay/projection →
+query → clean Rebuild. Отсутствие этого доказательства не позволяет называть Core готовым.
 
 ## Структура проекта
 
-{Дерево файлов}
+{Реальное дерево файлов без несуществующих `test/`, `docker/` или `k8s/` каталогов.}
 
----
+## Стек
 
-## Стек технологий
+{Только фактические зависимости и версии из go.mod/migrations. Не добавляй chi/Kafka/Redis и др. по шаблону.}
 
-- **Go 1.23**
-- **DigiTFactory.Go.Libraries** — DDD/Event Sourcing
-- **chi v5** — HTTP-роутер
-- **pgx v5** — PostgreSQL
-- **PostgreSQL 16** — Event Store и Read Store
-- **Apache Kafka** — Event Bus (CEQRS)
-- **Docker** & **Kubernetes**
-
----
-
-## CI/CD
-
-GitHub Actions: build → test → Docker matrix (single, cqrs, ceqrs)
-
----
-
-## Документация домена
+## Документы домена
 
 - [Bounded Context Canvas](Docs/Discovery/1-bounded-context-canvas.md)
 - [Aggregate Design Canvas](Docs/Discovery/2-aggregate-design-canvas.md)
 - [Command API](Docs/Discovery/3-command-api.md)
 - [Query API](Docs/Discovery/4-query-api.md)
 - [Materialized Views](Docs/Discovery/5-materialized-views.md)
-```
+````
 
 ## Правила генерации
 
-1. Заполняй из реальных артефактов проекта, не из шаблона
-2. Включай все env-переменные из config.go
-3. Включай команды деплоя одной строкой (Docker Compose и kubectl)
-4. Включай ссылки на Discovery-документы
-5. Добавляй badge CI/CD
+1. Источником являются существующие канвасы и код; не выдумывать операции, поля, env, endpoints или профили.
+2. Сохранять UTF-8 и валидные Markdown code fences; команды должны быть копируемыми и реально проверенными.
+3. Выбирать ровно один deployment path; не создавать Docker/Kubernetes matrix по названиям профилей.
+4. Core DoD и `quality-gates.md` обязательны; наличие package/конструктора не является evidence.
+5. Текущий worktree и published release разделять явно, включая точную проверенную ревизию библиотеки.

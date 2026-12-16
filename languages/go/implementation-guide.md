@@ -1,432 +1,732 @@
 # Руководство по реализации — слои, зависимости, паттерны
 
-## Пакеты DigiTFactory.Go.Libraries
+> API ниже сверены с **current-worktree** `DigiTFactory.Go.Libraries`, включая локальные
+> незакоммиченные исходники и тесты. Это не описание опубликованного релиза и не доказательство,
+> что эти API доступны через `@latest`. В сервисе фиксируй точную проверенную ревизию модуля;
+> локальный `replace` используй только для разработки. Актуальные ограничения и обязательные
+> поведенческие проверки — в `library-known-issues.md` и `quality-gates.md`.
+>
+> Поддерживаемый Core-путь этого руководства: **FullEventSourcing + PostgreSQL + InMemory**,
+> один процесс. Примеры используют условный модуль `example.com/orders` и операцию `RenameOrder`
+> исключительно для показа сигнатур. В реальном сервисе имена и операции берутся из канвасов.
 
-**ВАЖНО:** При генерации кода ВСЕГДА используй import paths из этой таблицы.
+## 1. Фактические пакеты current-worktree
 
-### seedworks (ядро)
+Используй эти import paths и сверяй сигнатуры с выбранной ревизией перед генерацией.
 
-| import | Что содержит |
-|--------|-------------|
-| `seedworks/characteristics` | `HasKey[K]`, `HasGuidKey`, `HasVersion[T]`, `HasInt64Version`, `HasCorrelationToken[T]`, `HasGuidCorrelationToken`, `HasValueObjects`, `CommandSubject`, `CommandToAggregate`, `ComplexKey`, `Paging`, `PagingParams`, `Versioning` |
-| `seedworks/definition` | `BoundedContextDescription`, `InteractionOfBoundedContexts` |
-| `seedworks/events` | `CommandToAggregateData`, `DomainEvent`, `EventBus`, `EventBusProducer`, `EventBusConsumer`, `DomainEventHandler`, `DomainEventNotifier`, `NewCommandToAggregate()`, `NewCommandToAggregateNow()`, `NewDomainEvent()`, `NewDomainEventFromResult()` |
-| `seedworks/invariants` | `BusinessOperationSpecification`, `BusinessOperationAssertion`, `BusinessOperationValidatorSpec`, `SpecificationValidator`, `ValidateCommand()` |
-| `seedworks/result` | `DomainOperationResult` (Success/WithWarnings/Exception), `OperationData`, `AggregateResult`, `NewOperationData()`, `NewAggregateResultSuccess()`, `NewAggregateResultException()`, `NewAggregateResultWithWarnings()` |
-| `seedworks/tacticalpatterns` | `ValueObject`, `Entity`, `ReadModel`, `AnemicModel`, `BaseAnemicModel`, `NewBaseAnemicModel()`, `Aggregate`, `NewAggregate()`, `BoundedContextScope`, `AggregateBusinessOperation`, `AggregateProvider`, `ValueObjectWrapper[T]` |
-| `seedworks/monads` | `Result[TSuccess, TFailure]`, `NewSuccess()`, `NewFailure()`, `PipeTo()`, `Do()`, `Either()` |
-| `seedworks/lifecycle` | `GetValueObjects()` — извлечение VO через рефлексию |
-| `seedworks/reactive` | `Unsubscriber[T]` |
-| `seedworks/repository` | `CommandRepository[T]`, `QueryRepository[T]`, `AnemicModelRepository[T]`, `ReadRepository[T]`, `ReadModelStore[T]`, `RebuildService`, `UnitOfWork[T]`, `Transaction` |
+| import | API, используемый в Core |
+|---|---|
+| `seedworks/characteristics` | `ComplexKey`, `NewComplexKey`, `Paging`, `NewPaging` |
+| `seedworks/definition` | `BoundedContextDescription`, `NewBoundedContextDescription` |
+| `seedworks/events` | `CommandToAggregateData`, `NewCommandToAggregate`, `NewCommandToAggregateNow`, `DomainEvent`, `NewDomainEventFromResultChecked`, `DomainEventHandler`, `EventBus`, `DurableEventBus` |
+| `seedworks/invariants` | `BusinessOperationSpecification`, `ValidateCommand` |
+| `seedworks/result` | `DomainOperationResult`, `OperationData`, `NewOperationData`, `AggregateResult` |
+| `seedworks/tacticalpatterns` | `AnemicModel`, `BaseAnemicModel`, `NewBaseAnemicModelChecked`, `NewBaseAnemicModelWithCommandMetadata`, `AggregateExecutor[T]`, `NewAggregateExecutor[T]`, `EmptyModelFactory[T]`, `PublishFunc` |
+| `seedworks/repository` | `AnemicModelRepository[T]`, `ReadRepository[T]`, `ReadModelStore[T]`, `RebuildService` |
+| `seedworks/serialization` | `Registry`, `NewRegistry`, `Register`, `RegisterLegacyAlias`, `JSONEnvelopeSerializer`, `NewJSONEnvelopeSerializer` |
+| `commandrepository/postgres` | `DomainEventEntry`, `Options`, `DefaultOptions`, `InitializeSchema`, `FullEventSourcingRepository`, `NewFullEventSourcingRepository`, `ExpectedVersionEventStoreRepository`, `Rehydrator[T]`, `AggregateModelRepository[T]`, `RebuildProjector`, `RebuildService`, `PostgresBatchEventReader` |
+| `queryrepository/postgres` | `ReadModelMapping[T]`, `ColumnMapping`, `RowScanner`, `MappedReadRepository[T]`, `MappedReadModelStore[T]` |
+| `eventbus/inmemory` | `EventBus`, `New(logger)`, синхронные `Publish`/`PublishAsync`, `SubscribeDurable`, `Subscribe` |
 
-### Инфраструктурные пакеты
+`Aggregate`, `AggregateBusinessOperation` и `BoundedContextScope` существуют, но не нужны для
+основного пути с `AggregateExecutor`: `Execute` принимает обычную функцию операции. Если отдельно
+используется `BoundedContextScope`, его текущий `GetValidators()` возвращает
+`[]tacticalpatterns.Validator`, а не map спецификаций по имени команды.
 
-| import | Что содержит |
-|--------|-------------|
-| `commandrepository/postgres` | `DomainEventEntry`, `SnapshotEntry`, `Options`, `DefaultOptions()`, `FullEventSourcingRepository`, `SnapshotRepository`, `StateOnlyRepository`, `EventStoreRepository` (interface), `InitializeSchema()` |
-| `commandrepository/mongo` | MongoDB Event Store (аналогичные типы) |
-| `eventbus/inmemory` | `EventBus`, `New(logger)` |
-| `eventbus/kafka` | `Options`, `DefaultOptions()`, `EventBus`, `New(options, logger)`, `Producer`, `Consumer`, `Serialize()`, `Deserialize()` |
-| `eventbus/postgres` | `Options`, `DefaultOptions()`, `EventBus`, `New(pool, options, logger)`, `InitializeOutbox()` |
-| `queryrepository/postgres` | `ReadRepository[T]`, `NewReadRepository[T](pool, tableName, logger)`, `ReadModelStore`, `NewReadModelStore(pool, tableName, logger)` |
-| `queryrepository/redis` | `ReadRepository[T]`, `ReadModelStore`, Redis-реализации |
-| `queryrepository/scylla` | `ReadRepository[T]`, `ReadModelStore`, ScyllaDB-реализации |
+Не выдавай наличие пакета за поддержку Core. `SnapshotRepository`, `StateOnlyRepository`, Mongo,
+Redis, Scylla, Kafka и Postgres EventBus остаются scaffold/unsupported для этого пути. В частности,
+не создавай собственные `Notifier`, `BusAdapter` или `EventStoreRepository` вместо API ниже.
 
----
+## 2. Слои и направление зависимостей
 
-## Граф зависимостей (import)
-
-```
-cmd/{ctx}/main.go
-     └── internal/api, internal/config, internal/storage, internal/domainservices,
-         internal/application/commands, internal/application/queries
+```text
+cmd/orders
+  -> internal/api
+  -> internal/application/commands
+  -> internal/application/queries
+  -> internal/storage
+  -> internal/domain
+  -> internal/readmodel
 
 internal/domain
-     └── seedworks/* ТОЛЬКО
-
-internal/domainservices
-     ├── internal/domain
-     └── commandrepository/postgres, seedworks/events, seedworks/result
+  -> seedworks/*
 
 internal/application/commands
-     ├── internal/domain
-     ├── internal/domainservices
-     └── seedworks/events, seedworks/result
+  -> internal/domain
+  -> seedworks/tacticalpatterns, seedworks/events, seedworks/result
 
 internal/application/queries
-     └── commandrepository/postgres (для GetByID)
+  -> internal/readmodel
+  -> seedworks/repository
 
 internal/storage
-     └── commandrepository/*, internal/domain
+  -> internal/domain, internal/readmodel
+  -> commandrepository/postgres, queryrepository/postgres
+  -> seedworks/events, seedworks/repository, seedworks/serialization
 
 internal/api
-     └── internal/application/*, internal/storage/readmodel
+  -> internal/application/commands, internal/application/queries
 ```
 
-## Правила зависимостей
+| Слой | Запрещённая зависимость/поведение |
+|---|---|
+| domain | `pgx`, конкретные БД, HTTP, application/api/storage |
+| application/commands | Построение acted-on модели вместо загрузки через executor; прямой SQL/Event Store |
+| application/queries | `EventStoreRepository`, `AnemicModelRepository`, `Rehydrator`, Command DB, replay в GET |
+| storage | HTTP DTO и orchestration команд |
+| api | Event Store, replay и прямой доступ к БД |
+| cmd | Бизнес-правила; здесь только composition root |
 
-| Слой | Зависит от | НЕ зависит от |
-|------|-----------|--------------|
-| domain | seedworks | Всех остальных |
-| domainservices | domain, seedworks, commandrepository | api, application |
-| application | domain, domainservices, seedworks | api, storage |
-| storage | domain, commandrepository, queryrepository | api, application |
-| api | application, storage/readmodel | domain, domainservices |
-| cmd (main.go) | Все (точка композиции) | — |
+`MappedReadRepository[T]` находится в infrastructure, но Query handler получает только
+`seedworks/repository.ReadRepository[T]` (или более узкий собственный read port). Это не делает
+Event Store допустимым источником для Query.
 
-## Слой domain — паттерны кода
+## 3. Domain: VO, модель и обычная бизнес-операция
 
-### BoundedContext и константы
-
-```go
-package domain
-
-import "github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/definition"
-
-var {Context}BoundedContext = definition.BoundedContextDescription{
-    ContextName:         "{Context}",
-    MicroserviceVersion: 1,
-}
-
-// Enums — typed int constants
-type MessageType int
-const (
-    MessageTypeText  MessageType = iota
-    MessageTypeVoice
-    MessageTypeVideo
-)
-func (m MessageType) String() string { /* switch */ }
-
-// Operation name constants
-const (
-    Op{Command1} = "{Command1}"
-    Op{Command2} = "{Command2}"
-)
-
-// Value Object key constants
-const (
-    VoRoot    = "Root"
-    VoMessage = "Messages"
-    VoActor   = "Actor"
-)
-```
-
-### Value Objects (иммутабельные structs)
-
-```go
-// Value Objects — простые structs с JSON-тегами
-type {Context}Root struct {
-    UserId    uuid.UUID `json:"UserId"`
-    SessionId int       `json:"SessionId"`
-}
-
-type {Context}Message struct {
-    Type int    `json:"Type"`
-    Text string `json:"Text"`
-}
-```
-
-### AnemicModel
+### Константы и типизированные VO
 
 ```go
 package domain
 
 import (
-    "github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/tacticalpatterns"
-    "github.com/google/uuid"
+	"strings"
+
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/definition"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/result"
 )
 
-type {Context}AnemicModel struct {
-    tacticalpatterns.BaseAnemicModel
-    cmdName  string
-    subjName string
+const (
+	OpRenameOrder = "RenameOrder"
+	SubjectOrder  = "Order"
+	VoState       = "State"
+)
+
+var OrdersBoundedContext = definition.NewBoundedContextDescription("Orders", 1)
+
+type OrderState struct {
+	DisplayName string `json:"displayName"`
 }
 
-func New{Context}AnemicModel(id uuid.UUID, version int64, corrToken uuid.UUID, cmdName, subjName string, vos map[string]any) *{Context}AnemicModel {
-    key := &complexKey{id: id, version: version, corrToken: corrToken}
-    base := tacticalpatterns.NewBaseAnemicModel(key, vos)
-    return &{Context}AnemicModel{BaseAnemicModel: base, cmdName: cmdName, subjName: subjName}
+type DisplayNameRequired struct{}
+
+func (DisplayNameRequired) IsSatisfiedBy(data *result.OperationData) bool {
+	model, ok := data.Model.(*OrderAnemicModel)
+	if !ok {
+		return false
+	}
+	state, ok := model.State()
+	return ok && strings.TrimSpace(state.DisplayName) != ""
 }
 
-func NewDefault{Context}AnemicModel(id uuid.UUID) *{Context}AnemicModel {
-    return New{Context}AnemicModel(id, 0, uuid.Nil, "", "", nil)
-}
+func (DisplayNameRequired) Reason() string { return "display name is required" }
 
-// CommandName, SubjectName — реализуют characteristics.CommandSubject
-func (m *{Context}AnemicModel) CommandName() string  { return m.cmdName }
-func (m *{Context}AnemicModel) SubjectName() string  { return m.subjName }
-
-// Root, Actor, Message — типизированные getter-ы Value Objects
-func (m *{Context}AnemicModel) Root() *{Context}Root {
-    return extractVO[{Context}Root](m.GetValueObjects(), VoRoot)
+func (DisplayNameRequired) DomainResult() result.DomainOperationResult {
+	return result.Exception
 }
-
-// complexKey — реализует characteristics.ComplexKey
-type complexKey struct {
-    id        uuid.UUID
-    version   int64
-    corrToken uuid.UUID
-}
-func (k *complexKey) ID() uuid.UUID               { return k.id }
-func (k *complexKey) Version() int64               { return k.version }
-func (k *complexKey) CorrelationToken() uuid.UUID  { return k.corrToken }
 ```
 
-### Aggregate (бизнес-операции)
+VO должны быть неизменяемыми по соглашению: операция создаёт новый VO и новую модель, а не меняет
+объект, который уже лежит в acted-on модели. `OperationData.GetChangedValueObjects` сравнивает before
+и after; удалённый ключ обозначается `nil`.
+
+### AnemicModel через фактический BaseAnemicModel
 
 ```go
 package domain
 
 import (
-    "github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/events"
-    "github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/invariants"
-    "github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/result"
-    "github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/tacticalpatterns"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/characteristics"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/tacticalpatterns"
+	"github.com/google/uuid"
 )
 
-// {Context}Scope реализует tacticalpatterns.BoundedContextScope
-type {Context}Scope struct{}
-
-func (s *{Context}Scope) GetOperations() map[string]tacticalpatterns.AggregateBusinessOperation {
-    return map[string]tacticalpatterns.AggregateBusinessOperation{
-        Op{Command1}: &{command1}Operation{},
-        Op{Command2}: &{command2}Operation{},
-    }
+type OrderAnemicModel struct {
+	tacticalpatterns.BaseAnemicModel
 }
 
-func (s *{Context}Scope) GetValidators() map[string][]invariants.BusinessOperationSpecification {
-    return map[string][]invariants.BusinessOperationSpecification{
-        Op{Command1}: {specifications.New{Spec1}()},
-        Op{Command2}: {specifications.New{Spec2}(), specifications.New{Spec3}()},
-    }
+func NewOrderAnemicModel(
+	id uuid.UUID,
+	version int64,
+	correlationToken uuid.UUID,
+	commandName string,
+	subjectName string,
+	valueObjects map[string]any,
+) *OrderAnemicModel {
+	key := characteristics.NewComplexKey(id, version, correlationToken)
+	base := tacticalpatterns.NewBaseAnemicModelWithCommandMetadata(
+		key,
+		valueObjects,
+		commandName,
+		subjectName,
+	)
+	return &OrderAnemicModel{BaseAnemicModel: base}
 }
 
-// Бизнес-операция
-type {command1}Operation struct{}
+func NewEmptyOrderAnemicModel(id uuid.UUID) *OrderAnemicModel {
+	return NewOrderAnemicModel(id, 0, uuid.Nil, "", "", map[string]any{})
+}
 
-func (op *{command1}Operation) Handle(model tacticalpatterns.AnemicModel, cmd *events.CommandToAggregateData, scope tacticalpatterns.BoundedContextScope) *result.AggregateResult {
-    // 1. Привести model к конкретному типу
-    m := model.(*{Context}AnemicModel)
-    // 2. Создать новую модель с обновлёнными VO
-    newVos := map[string]any{
-        VoRoot: {Context}Root{...},
-        VoMessage: {Context}Message{...},
-    }
-    newModel := New{Context}AnemicModel(m.ID(), cmd.Version(), cmd.CorrelationToken(), cmd.CommandName(), cmd.SubjectName(), newVos)
-    // 3. Валидировать через ValidateCommand
-    data := result.NewOperationData(m, newModel)
-    validators := scope.GetValidators()[cmd.CommandName()]
-    return invariants.ValidateCommand(data, {Context}BoundedContext, validators...)
+func (m *OrderAnemicModel) State() (*OrderState, bool) {
+	state, ok := m.GetValueObjects()[VoState].(*OrderState)
+	return state, ok
 }
 ```
 
-### Specification (инвариант)
+`NewBaseAnemicModelWithCommandMetadata` сохраняет имена команды/субъекта. Для пути, где nil-key
+нужно явно отклонять, используй `NewBaseAnemicModelChecked`; старый выдуманный `complexKey` в сервисе
+не нужен — есть `characteristics.NewComplexKey`.
+
+### Операция создаёт only resulting model, executor поставляет acted-on
 
 ```go
-package specifications
+package domain
 
-import "github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/result"
+import (
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/events"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/invariants"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/result"
+	"github.com/google/uuid"
+)
 
-type Is{Rule} struct{}
-
-func NewIs{Rule}() *Is{Rule} { return &Is{Rule}{} }
-
-func (s *Is{Rule}) IsSatisfiedBy(data *result.OperationData) bool {
-    return data.Aggregate.Version() == 0 // пример
+type RenameOrderCommand struct {
+	AggregateID      uuid.UUID
+	CorrelationToken uuid.UUID
+	DisplayName      string
 }
 
-func (s *Is{Rule}) Reason() string {
-    return "Описание причины отказа"
-}
-
-func (s *Is{Rule}) DomainResult() result.DomainOperationResult {
-    return result.Exception
+func RenameOrder(
+	actedOn *OrderAnemicModel,
+	command RenameOrderCommand,
+	metadata *events.CommandToAggregateData,
+) *result.AggregateResult {
+	resulting := NewOrderAnemicModel(
+		actedOn.ID(),
+		metadata.Version(),
+		metadata.CorrelationToken(),
+		metadata.CommandName(),
+		metadata.SubjectName(),
+		map[string]any{
+			VoState: &OrderState{DisplayName: command.DisplayName},
+		},
+	)
+	data := result.NewOperationData(actedOn, resulting)
+	return invariants.ValidateCommand(data, OrdersBoundedContext, DisplayNameRequired{})
 }
 ```
 
-## Слой application — CQRS
+Handler не создаёт пустую/входную модель и не подменяет ею состояние из Event Store. Он создаёт только
+metadata и передаёт обычную доменную операцию в `AggregateExecutor.Execute`.
 
-### Command struct
+Точные сигнатуры current-worktree:
 
 ```go
-type {Command}Command struct {
-    AggregateID uuid.UUID
-    // входные данные из Request DTO
+package domain
+
+import (
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/events"
+	"github.com/google/uuid"
+)
+
+func renameMetadata(correlationToken uuid.UUID) *events.CommandToAggregateData {
+	// Три аргумента: token, command name, subject name. Версия = UTC Unix milliseconds.
+	return events.NewCommandToAggregateNow(correlationToken, OpRenameOrder, SubjectOrder)
+}
+
+func renameMetadataAt(correlationToken uuid.UUID, version int64) *events.CommandToAggregateData {
+	// Четыре аргумента: token, command name, subject name, version — именно в этом порядке.
+	return events.NewCommandToAggregate(correlationToken, OpRenameOrder, SubjectOrder, version)
 }
 ```
 
-### Command Handler
+## 4. Typed VO registry и JSON envelope
+
+Для persisted `ChangedValueObjects` нельзя использовать свободный `json.Marshal(map[string]any)`:
+при чтении теряется конкретный Go-тип. Реестр alias/factory создаётся один раз и передаётся во все
+Event Store/projection/replay адаптеры.
 
 ```go
-type {Command}Handler struct {
-    notifier *domainservices.Notifier
-    provider *domainservices.AggregateProvider
-}
+package storage
 
-func (h *{Command}Handler) Handle(ctx context.Context, cmd {Command}Command) *application.ChatOperationResult {
-    // 1. Загрузить или создать агрегат
-    notifier, err := h.provider.GetAggregate(ctx, cmd.AggregateID)
-    // 2. Создать CommandToAggregateData
-    cmdData := events.NewCommandToAggregateNow(uuid.New(), 0, Op{Command}, "Subject")
-    // 3. Создать AnemicModel с входными VO
-    model := NewDefault{Context}AnemicModel(cmd.AggregateID)
-    // ... заполнить VO из cmd
-    // 4. Выполнить операцию через Notifier
-    aggResult, err := notifier.Execute(ctx, Op{Command}, model, cmdData)
-    // 5. Маппинг в ChatOperationResult
+import (
+	"fmt"
+
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/serialization"
+	"example.com/orders/internal/domain"
+)
+
+func NewOrderValueObjectSerializer() (*serialization.JSONEnvelopeSerializer, error) {
+	registry := serialization.NewRegistry()
+	if err := registry.Register("orders.state.v1", func() any { return &domain.OrderState{} }); err != nil {
+		return nil, fmt.Errorf("register order state value object: %w", err)
+	}
+
+	// Только для реально существующего legacy-формата:
+	// if err := registry.RegisterLegacyAlias("orders.state.v1", "legacy-alias"); err != nil {
+	// 	return nil, fmt.Errorf("register legacy order state alias: %w", err)
+	// }
+	return serialization.NewJSONEnvelopeSerializer(registry), nil
 }
 ```
 
-### Query Handler
+`JSONEnvelopeSerializer.Serialize` пишет v1-массив
+`[{"key":"State","type":"orders.state.v1","payload":{"displayName":"..."}}]`, сортирует
+записи по key и отклоняет незарегистрированные типы. `Deserialize` принимает только v1;
+`DeserializeWithLegacy` дополнительно принимает legacy dictionary и только явно зарегистрированные
+legacy aliases. Alias — стабильный контракт хранения, не имя пакета, которое можно менять произвольно.
+
+## 5. Единый event → DomainEventEntry mapper и durable append
+
+### Две версии не взаимозаменяемы
+
+- `event.Version()` — версия acted-on агрегата; это `expectedVersion` для optimistic append.
+- `event.Command.Version()` — версия resulting модели; это `DomainEventEntry.Version` и версия Read Model.
+- При Rebuild вход уже `DomainEventEntry`; используй `entry.Version`, не восстанавливай её через count.
 
 ```go
-type Get{Context}ByIdHandler struct {
-    eventStore cmdrepo.EventStoreRepository
-}
+package storage
 
-func (h *Get{Context}ByIdHandler) Handle(ctx context.Context, id uuid.UUID) ([]ChatEventDTO, error) {
-    entries, err := h.eventStore.GetByID(ctx, id)
-    // маппинг DomainEventEntry → ChatEventDTO
+import (
+	"errors"
+	"fmt"
+
+	commandpostgres "github.com/Ekstrem/DigiTFactory.Go.Libraries/commandrepository/postgres"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/events"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/serialization"
+)
+
+func ToDomainEventEntry(
+	event *events.DomainEvent,
+	serializer *serialization.JSONEnvelopeSerializer,
+) (commandpostgres.DomainEventEntry, error) {
+	if event == nil || event.Command == nil {
+		return commandpostgres.DomainEventEntry{}, errors.New("event command metadata is missing")
+	}
+	changed, err := serializer.Serialize(event.ChangedValueObjects)
+	if err != nil {
+		return commandpostgres.DomainEventEntry{}, fmt.Errorf("serialize changed value objects: %w", err)
+	}
+	return commandpostgres.DomainEventEntry{
+		ID:                      event.ID(),
+		Version:                 event.Command.Version(), // resulting version
+		CorrelationToken:        event.CorrelationToken(),
+		BoundedContext:          event.BoundedContextName,
+		CommandName:             event.Command.CommandName(),
+		SubjectName:             event.Command.SubjectName(),
+		ChangedValueObjectsJSON: string(changed),
+		Result:                  event.Result().String(),
+	}, nil
 }
 ```
 
-## Слой domainservices — оркестрация
+`CreatedAt` здесь намеренно не выдумывается из `DomainEvent`: такого поля в событии нет. PostgreSQL
+repository заполняет zero `DomainEventEntry.CreatedAt` значением UTC now при сохранении. Не проецируй
+это автоматически сгенерированное время как будто оно пришло из события; incremental entry и persisted
+entry должны сравниваться по стабильным доменным данным.
 
-Каркасные файлы (копируются с подстановкой {Context}):
-
-- **AggregateProvider** — загружает все события из EventStore, реконструирует AnemicModel, оборачивает в Notifier
-- **Notifier** — декоратор, вызывает `aggregate.Operations[opName].Handle()`, при успехе вызывает `busAdapter.OnResult()`
-- **BusAdapter** — создаёт `DomainEventEntry`, сохраняет в EventStore, публикует `DomainEvent` в EventBus
-
-## Слой storage — проекции и Read Model
-
-### Read Model struct
+### Durable Event Store subscriber — не BusAdapter
 
 ```go
-type {Context}ReadModel struct {
-    ID        uuid.UUID `json:"id"`
-    // колонки из артефакта 5
-    Version   int64     `json:"version"`
-    UpdatedAt time.Time `json:"updatedAt"`
+package storage
+
+import (
+	"context"
+	"fmt"
+
+	commandpostgres "github.com/Ekstrem/DigiTFactory.Go.Libraries/commandrepository/postgres"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/events"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/serialization"
+)
+
+type EventStoreSubscriber struct {
+	Store      commandpostgres.ExpectedVersionEventStoreRepository
+	Serializer *serialization.JSONEnvelopeSerializer
+}
+
+func (s *EventStoreSubscriber) HandleEvent(ctx context.Context, event *events.DomainEvent) error {
+	entry, err := ToDomainEventEntry(event, s.Serializer)
+	if err != nil {
+		return fmt.Errorf("map domain event for durable append: %w", err)
+	}
+	if err := s.Store.SaveEventExpected(ctx, &entry, event.Version()); err != nil {
+		return fmt.Errorf("append domain event with acted-on expected version: %w", err)
+	}
+	return nil
+}
+
+type ProjectionSubscriber struct {
+	Projector  commandpostgres.RebuildProjector
+	Serializer *serialization.JSONEnvelopeSerializer
+}
+
+func (s *ProjectionSubscriber) HandleEvent(ctx context.Context, event *events.DomainEvent) error {
+	entry, err := ToDomainEventEntry(event, s.Serializer)
+	if err != nil {
+		return fmt.Errorf("map domain event for projection: %w", err)
+	}
+	return s.Projector.Apply(ctx, entry)
 }
 ```
 
-### Read Schema (DDL)
+`SaveEventExpected` принадлежит отдельной capability
+`ExpectedVersionEventStoreRepository`; composition root обязан требовать её, а не молча падать обратно
+на `SaveEvent`. Ошибки `ErrVersionConflict` сохраняются через `errors.Is`/`errors.As` и маппятся API в
+conflict. Нельзя заменять expected-version append на `GetEventCount + SaveEvent`.
+
+## 6. Application command через AggregateExecutor
 
 ```go
-func InitializeReadSchema(ctx context.Context, pool *pgxpool.Pool, schema string) error {
-    ddl := fmt.Sprintf(`
-        CREATE SCHEMA IF NOT EXISTS %s;
-        CREATE TABLE IF NOT EXISTS %s.{ctx}_projections (
-            id UUID PRIMARY KEY,
-            -- колонки из артефакта 5
-            version BIGINT,
-            created_at TIMESTAMPTZ,
-            updated_at TIMESTAMPTZ
-        );
-        CREATE INDEX IF NOT EXISTS ix_{ctx}_projections_{field} ON %s.{ctx}_projections({field});
-    `, schema, schema, schema)
-    _, err := pool.Exec(ctx, ddl)
-    return err
+package commands
+
+import (
+	"context"
+
+	"example.com/orders/internal/domain"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/events"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/result"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/tacticalpatterns"
+)
+
+type RenameOrderHandler struct {
+	executor *tacticalpatterns.AggregateExecutor[*domain.OrderAnemicModel]
+}
+
+func (h *RenameOrderHandler) Handle(
+	ctx context.Context,
+	command domain.RenameOrderCommand,
+) (*result.AggregateResult, error) {
+	metadata := events.NewCommandToAggregateNow(
+		command.CorrelationToken,
+		domain.OpRenameOrder,
+		domain.SubjectOrder,
+	)
+	return h.executor.Execute(ctx, command.AggregateID, func(actedOn *domain.OrderAnemicModel) *result.AggregateResult {
+		return domain.RenameOrder(actedOn, command, metadata)
+	})
 }
 ```
 
-### Projection Handler
+`NewAggregateExecutor[T](repository, emptyFactory, publish)` проверяет зависимости. `Execute`:
+
+1. читает модели через `AnemicModelRepository[T]` и выбирает максимальную `Version`;
+2. для пустого стрима вызывает `emptyFactory(id)`;
+3. выполняет переданную операцию над acted-on моделью;
+4. для `Exception` возвращает доменный результат без публикации;
+5. для `Success`/`WithWarnings` создаёт событие через `NewDomainEventFromResultChecked` и **синхронно**
+   вызывает `PublishFunc`;
+6. инфраструктурную ошибку/отмену возвращает как `error`, отдельно от доменного результата.
+
+### Composition root: durable до projections, без Start/Stop у InMemory
 
 ```go
-type ProjectionHandler struct {
-    pool   *pgxpool.Pool
-    schema string
-}
+package main
 
-// HandleEvent реализует events.DomainEventHandler
-func (h *ProjectionHandler) HandleEvent(ctx context.Context, event *events.DomainEvent) error {
-    // 1. Загрузить текущую проекцию (если есть)
-    // 2. Проверить идемпотентность: skip если version >= event.Version
-    // 3. Применить: applyEvent(model, changedVOs, commandName)
-    // 4. Upsert в PostgreSQL
+import (
+	commandpostgres "github.com/Ekstrem/DigiTFactory.Go.Libraries/commandrepository/postgres"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/eventbus/inmemory"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/repository"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/serialization"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/tacticalpatterns"
+	"example.com/orders/internal/domain"
+	"example.com/orders/internal/storage"
+)
+
+func newOrderExecutor(
+	eventStore *commandpostgres.FullEventSourcingRepository,
+	models repository.AnemicModelRepository[*domain.OrderAnemicModel],
+	bus *inmemory.EventBus,
+	serializer *serialization.JSONEnvelopeSerializer,
+	projector commandpostgres.RebuildProjector,
+) (*tacticalpatterns.AggregateExecutor[*domain.OrderAnemicModel], error) {
+	bus.SubscribeDurable(domain.OrdersBoundedContext.ContextName, &storage.EventStoreSubscriber{
+		Store:      eventStore,
+		Serializer: serializer,
+	})
+	bus.Subscribe(domain.OrdersBoundedContext.ContextName, &storage.ProjectionSubscriber{
+		Projector:  projector,
+		Serializer: serializer,
+	})
+
+	return tacticalpatterns.NewAggregateExecutor[*domain.OrderAnemicModel](
+		models,
+		domain.NewEmptyOrderAnemicModel,
+		bus.Publish,
+	)
 }
 ```
 
-### Rebuild Service
+Регистрация завершается до приёма HTTP traffic. Durable handlers InMemory выполняются последовательно
+до general/projection handlers; ошибка durable останавливает dispatch и возвращается из `Publish`.
+Ошибка обычной проекции после durable success логируется и не откатывает Event Store — нужны
+наблюдаемость, тесты и Rebuild. У `inmemory.EventBus` нет `Start`, `StartConsuming` или `Stop`.
+
+## 7. Replay/rehydration — для команд и административных сценариев, не Query
 
 ```go
-type RebuildService struct {
-    eventStore cmdrepo.EventStoreRepository
-    pool       *pgxpool.Pool
-    handler    *ProjectionHandler
+package storage
+
+import (
+	"fmt"
+
+	commandpostgres "github.com/Ekstrem/DigiTFactory.Go.Libraries/commandrepository/postgres"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/repository"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/serialization"
+	"github.com/google/uuid"
+	"example.com/orders/internal/domain"
+)
+
+func NewOrderModelRepository(
+	eventStore *commandpostgres.FullEventSourcingRepository,
+	serializer *serialization.JSONEnvelopeSerializer,
+) (repository.AnemicModelRepository[*domain.OrderAnemicModel], error) {
+	rehydrator, err := commandpostgres.NewRehydrator[*domain.OrderAnemicModel](
+		func(id uuid.UUID) (*domain.OrderAnemicModel, error) {
+			return domain.NewEmptyOrderAnemicModel(id), nil
+		},
+		func(state *domain.OrderAnemicModel, entry commandpostgres.DomainEventEntry) (*domain.OrderAnemicModel, error) {
+			return applyOrderEntry(state, entry, serializer)
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create order rehydrator: %w", err)
+	}
+	return commandpostgres.NewAggregateModelRepository(eventStore, rehydrator), nil
 }
 
-func (s *RebuildService) Rebuild(ctx context.Context) error {
-    // 1. TRUNCATE TABLE
-    // 2. SELECT DISTINCT id FROM commands.domain_events
-    // 3. Для каждого агрегата: загрузить все события, применить каждое
+func applyOrderEntry(
+	state *domain.OrderAnemicModel,
+	entry commandpostgres.DomainEventEntry,
+	serializer *serialization.JSONEnvelopeSerializer,
+) (*domain.OrderAnemicModel, error) {
+	changes, err := serializer.DeserializeWithLegacy([]byte(entry.ChangedValueObjectsJSON))
+	if err != nil {
+		return nil, fmt.Errorf("decode order event at resulting version %d: %w", entry.Version, err)
+	}
+	valueObjects := state.GetValueObjects()
+	for key, value := range changes {
+		if value == nil {
+			delete(valueObjects, key)
+			continue
+		}
+		valueObjects[key] = value
+	}
+	return domain.NewOrderAnemicModel(
+		entry.ID,
+		entry.Version,
+		entry.CorrelationToken,
+		entry.CommandName,
+		entry.SubjectName,
+		valueObjects,
+	), nil
 }
 ```
 
-## Слой api — HTTP и DI
+`Rehydrator` сортирует копию entries по `Version`, не мутирует вход и применяет доменные callbacks.
+`AggregateModelRepository.GetByID` возвращает пустой slice для пустого стрима либо один latest model;
+`GetByIDAndVersion` replay-ит историю через resulting version включительно;
+`GetByCorrelationToken` сначала находит событие, затем replay-ит стрим через его resulting version.
+Ошибки отсутствующей истории проверяются через `ErrAggregateNotFound`/`AggregateNotFoundError`.
 
-### Router (chi)
+Этот путь используется executor-ом для следующей команды и отдельными replay-сценариями. Он не
+подключается к обычному GET/Query handler.
+
+## 8. Query — только Read Repository/read port
 
 ```go
-func NewRouter(chatHandler *ChatHandler, adminHandler *AdminHandler) *chi.Mux {
-    r := chi.NewRouter()
-    r.Use(middleware.Logger)
-    r.Use(middleware.Recoverer)
-    r.Use(middleware.SetHeader("Content-Type", "application/json"))
+package readmodel
 
-    r.Route("/api", func(r chi.Router) {
-        r.Route("/{ctx}", func(r chi.Router) {
-            r.Post("/", chatHandler.{CreateCommand})
-            r.Get("/{id}", chatHandler.Get{Context}ById)
-            r.Post("/{id}/{action}", chatHandler.{ActionCommand})
-        })
-        r.Route("/admin", func(r chi.Router) {
-            r.Post("/rebuild-projections", adminHandler.RebuildProjections)
-        })
-    })
-    return r
+import "github.com/google/uuid"
+
+type Order struct {
+	ID          uuid.UUID
+	Version     int64
+	DisplayName string
 }
 ```
-
-### main.go — точка композиции
 
 ```go
-func main() {
-    cfg := config.Load()
-    role := cfg.DeploymentRole // "All", "Command", "Event", "Query"
+package queries
 
-    // Command Store — для Command и All
-    if role == "Command" || role == "All" {
-        // pgxpool.New(), InitializeSchema(), NewEventStoreRepository()
-    }
+import (
+	"context"
 
-    // EventBus — НЕ для Query
-    if role != "Query" {
-        // inmemory.New() / kafka.New() / postgres.New()
-    }
+	"example.com/orders/internal/readmodel"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/repository"
+	"github.com/google/uuid"
+)
 
-    // Read Store — для Event, Query, All
-    if role == "Event" || role == "Query" || role == "All" {
-        // pgxpool, InitializeReadSchema(), NewProjectionHandler()
-        // eventBus.Subscribe(boundedContext, projectionHandler)
-    }
+type GetOrderByIDHandler struct {
+	orders repository.ReadRepository[readmodel.Order]
+}
 
-    // HTTP handlers
-    // chi router
-    // http.ListenAndServe с graceful shutdown
+func (h *GetOrderByIDHandler) Handle(ctx context.Context, id uuid.UUID) (readmodel.Order, error) {
+	return h.orders.GetByIDAsync(ctx, id)
 }
 ```
 
-## Тесты
+Здесь нет Event Store, `pgx`, `Rehydrator` или Command DB. Для списка используй `GetAllAsync` с
+`characteristics.NewPaging`, для count — `CountAsync`. Found/not-found/empty/paging проверяются по
+Query API канваса.
 
-Паттерн:
-1. Создать данные через Builder (`test/builders.go`)
-2. `NewDefault{Context}AnemicModel(id)` → `NewAggregate(scope)`
-3. Вызвать бизнес-операцию через `aggregate.Operations[op].Handle(model, cmd, scope)`
-4. `assert result.Result() == result.Success`
+## 9. Явный mapping и versioned Mapped Read Store
 
-Обязательно тестировать:
-- Happy path каждого бизнес-метода
-- Провал каждого инварианта
-- Порядок вызовов (state machine)
+```go
+package storage
+
+import (
+	"log/slog"
+
+	"example.com/orders/internal/readmodel"
+	querypostgres "github.com/Ekstrem/DigiTFactory.Go.Libraries/queryrepository/postgres"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var orderReadMapping = querypostgres.ReadModelMapping[readmodel.Order]{
+	ID:      func(model readmodel.Order) uuid.UUID { return model.ID },
+	Version: func(model readmodel.Order) int64 { return model.Version },
+	Columns: querypostgres.ColumnMapping{
+		ID:      "Id",
+		Version: "Version",
+		Values:  []string{"DisplayName"},
+	},
+	Scan: func(scanner querypostgres.RowScanner) (readmodel.Order, error) {
+		var model readmodel.Order
+		err := scanner.Scan(&model.ID, &model.Version, &model.DisplayName)
+		return model, err
+	},
+	Bind: func(model readmodel.Order) ([]any, error) {
+		return []any{model.DisplayName}, nil
+	},
+}
+
+func NewOrderReadSide(pool *pgxpool.Pool, logger *slog.Logger) (
+	*querypostgres.MappedReadRepository[readmodel.Order],
+	*querypostgres.MappedReadModelStore[readmodel.Order],
+	error,
+) {
+	reader, err := querypostgres.NewMappedReadRepository(pool, "ReadModel.Orders", orderReadMapping, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	store, err := querypostgres.NewMappedReadModelStore(pool, "ReadModel.Orders", orderReadMapping, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	return reader, store, nil
+}
+```
+
+Порядок `Scan` строго `ID`, `Version`, затем `Columns.Values`; `Bind` возвращает ровно значения
+`Columns.Values` в том же порядке. `NewMappedReadModelStore` требует ID/Version/Bind; reader требует
+Columns/Scan. Mapped upsert изменяет строку только при строго большей входной версии; stale и
+same-version payloads — успешные no-op. Для этого миграция реальной Materialized View обязана иметь
+unique constraint по mapped ID.
+
+В библиотеке **нет** `InitializeReadSchema`. Не генерируй фиктивный DDL с неопределёнными полями:
+физические schema/table/columns, nullability, JSONB и индексы создаются миграциями конкретного сервиса
+из Materialized Views и проверяются на реальном PostgreSQL. Пример выше предполагает реально созданную
+таблицу `"ReadModel"."Orders"` с колонками `"Id"`, `"Version"`, `"DisplayName"`; он не создаёт её сам.
+
+Документный `ReadModelStore.UpsertAsync(ctx, id, model)` и `LegacyReadModelStore` — unversioned
+last-writer-wins и не заменяют Core mapped store. `MappedReadModelStore.DeleteAsync` возвращает
+`ErrDeleteUnsupported`: tombstone-семантики нет.
+
+## 10. Общий Apply + Reset + RebuildService
+
+Incremental delivery и clean Rebuild обязаны вызывать один и тот же `Apply`. Ниже projector строит
+полную read model из полного `OrderState` VO; mapped store выполняет атомарный version guard.
+
+```go
+package storage
+
+import (
+	"context"
+	"fmt"
+
+	commandpostgres "github.com/Ekstrem/DigiTFactory.Go.Libraries/commandrepository/postgres"
+	querypostgres "github.com/Ekstrem/DigiTFactory.Go.Libraries/queryrepository/postgres"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/serialization"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"example.com/orders/internal/domain"
+	"example.com/orders/internal/readmodel"
+)
+
+type OrderProjector struct {
+	Store      *querypostgres.MappedReadModelStore[readmodel.Order]
+	Serializer *serialization.JSONEnvelopeSerializer
+	Pool       *pgxpool.Pool
+}
+
+func (p *OrderProjector) Apply(ctx context.Context, entry commandpostgres.DomainEventEntry) error {
+	changes, err := p.Serializer.DeserializeWithLegacy([]byte(entry.ChangedValueObjectsJSON))
+	if err != nil {
+		return fmt.Errorf("decode projection event: %w", err)
+	}
+	value, exists := changes[domain.VoState]
+	if !exists {
+		return nil
+	}
+	state, ok := value.(*domain.OrderState)
+	if !ok {
+		return fmt.Errorf("projection value object %q has type %T, want *domain.OrderState", domain.VoState, value)
+	}
+	return p.Store.UpsertAsync(ctx, readmodel.Order{
+		ID:          entry.ID,
+		Version:     entry.Version,
+		DisplayName: state.DisplayName,
+	})
+}
+
+func (p *OrderProjector) Reset(ctx context.Context) error {
+	if _, err := p.Pool.Exec(ctx, `TRUNCATE TABLE "ReadModel"."Orders"`); err != nil {
+		return fmt.Errorf("reset order projection: %w", err)
+	}
+	return nil
+}
+
+func NewOrderRebuildService(
+	eventStore *commandpostgres.FullEventSourcingRepository,
+	projector *OrderProjector,
+) (*commandpostgres.RebuildService, error) {
+	reader, err := commandpostgres.NewPostgresBatchEventReader(eventStore)
+	if err != nil {
+		return nil, fmt.Errorf("create order rebuild reader: %w", err)
+	}
+	service, err := commandpostgres.NewRebuildService(reader, projector, commandpostgres.RebuildConfig{
+		BatchSize:      commandpostgres.DefaultRebuildBatchSize,
+		BoundedContext: domain.OrdersBoundedContext.ContextName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create order rebuild service: %w", err)
+	}
+	return service, nil
+}
+```
+
+`RebuildAsync(ctx)` сначала вызывает `Reset`, затем `PostgresBatchEventReader` читает bounded batches в
+строгом порядке `(ID, Version)` и для каждого entry вызывает тот же `Apply`. Cursor продвигается только
+после успешной обработки batch. Ошибки Reset/Read/Apply/cancellation возвращаются; частичный Rebuild
+нельзя считать успешным.
+
+`Reset` реального сервиса очищает **все** MV, secondary views, correlation indexes и внутренние cursors,
+а не только таблицу из примера. Библиотека не делает Reset+весь replay одной транзакцией и не
+координирует live writes; паузу/блокировку/переключение read side нужно отдельно спроектировать и
+проверить. Тест обязан доказать deep equality incremental и Rebuild, несколько batches, повторный
+Rebuild и одинаковый duplicate/stale no-op.
+
+## 11. Минимальные проверки реализации
+
+- Каждая операция, инвариант и state-machine path из канваса имеет co-located domain test; цепочка
+  передаёт `previous.OperationData.Model` в следующий шаг, а не свежий builder.
+- Command integration test различает acted-on=100 и resulting=101: ES содержит 101, append получает
+  expected=100, Read Model содержит 101.
+- Durable fault injection доказывает отсутствие projection/HTTP success после ошибки append.
+- Replay покрывает latest, through-version, correlation, пустой стрим и ошибки decode/callback.
+- Каждая MV проходит new → duplicate → stale → same-version-other-payload → newer.
+- Query tests выполняются через read port без Event Store dependency.
+- Generated consumer проходит `gofmt`, `go vet ./...`, `go build ./...`, обязательные unit/race и
+  real-PostgreSQL integration/no-skip gates из `quality-gates.md`.
+
+Шаблонные фрагменты в этом документе не являются отдельным Go-модулем. Их окончательная компиляция —
+обязательный gate уже сгенерированного consumer repository; нельзя заменять его успешной сборкой одной
+библиотеки.
