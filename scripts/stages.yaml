@@ -38,9 +38,12 @@ go:
   - implementation-guide
   - library-known-issues
   - quality-gates
+  - qg-catalog
+  - wave-playbook
   - deployment-profiles
   - github-actions
   - domain-tests
+  - integration-tests
   - readme-template
   - roadmap
 

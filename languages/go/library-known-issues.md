@@ -17,6 +17,9 @@
 
 | Возможность | Фактический API текущего worktree | Граница доказательства |
 |---|---|---|
+| Staged aggregate operation | `tacticalpatterns.Commit[T]`; `ValidateCommand` → `ValidateState` → `ToAggregateResult`, явные `Without*` терминалы | Все command specs вычисляются один раз; state пропускается после command Exception. Failed Success — programmer error, unknown severity fail-closed. Input-aware validator хранит только immutable private input |
+| Publishable result boundary | `events.NewDomainEventFromResultChecked` | Success/WithWarnings создают событие; Exception/unknown возвращают `ErrAggregateResultNotPublishable` и nil event. Legacy `NewDomainEventFromResult` возвращает nil для тех же статусов |
+| Static QG subsets | Отдельный `tools/qg`: 34 ограниченных analyzers; полный список и subsets — `references/qg-catalog.md` и `tools/qg/README.md`. Плюс `packaging_test.go` (QG-617) и templates QG-618 | Только документированные direct/static cases; `specpure` принимает лишь zero-field structs и не доказывает immutable VO input; `publishable` не заменяет runtime guard. Enforcing gate — прямой `dtfqg`, не только `go vet -vettool` exit code |
 | Выполнение операции агрегата | `tacticalpatterns.NewAggregateExecutor`; `Execute` загружает latest-модель, выполняет operation и синхронно ждёт `PublishFunc` | `Exception` не публикуется; инфраструктурная/контекстная ошибка возвращается отдельно от доменного результата |
 | Durable InMemory dispatch | `events.DurableEventBus`, `SubscribeDurable`; durable handlers идут последовательно до projection/general handlers | Ошибка durable handler останавливает dispatch и возвращается с `%w`. Ошибка обычной проекции логируется, но **не** превращает durable success в ошибку публикации |
 | PostgreSQL Full ES | `NewFullEventSourcingRepository`, `GetByID`, `GetByIDThroughVersion`, `SaveEventExpected` | Expected-version append сериализует стрим advisory lock и в одной транзакции сравнивает `COALESCE(MAX(version), 0)` с expected. Используй `ErrVersionConflict`/`VersionConflictError` через `errors.Is`/`errors.As` |
@@ -45,6 +48,11 @@
 Не подменяй её молча поддерживаемым Single и не выдавай компиляцию пакета за готовность.
 
 ## Ловушки текущего API
+
+`invariants.ValidateCommand` — compatibility API: плоский список не выражает command/state стадии и не
+доказывает каноническую агрегацию `Commit`. Для новых операций используй staged builder. Одинаковые method
+sets `BusinessOperationAssertion` и `BusinessOperationValidatorSpec` не являются stage marker; стадия задаётся
+только методом builder.
 
 ### Две версии имеют разный смысл
 

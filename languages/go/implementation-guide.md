@@ -19,7 +19,8 @@
 | `seedworks/characteristics` | `ComplexKey`, `NewComplexKey`, `Paging`, `NewPaging` |
 | `seedworks/definition` | `BoundedContextDescription`, `NewBoundedContextDescription` |
 | `seedworks/events` | `CommandToAggregateData`, `NewCommandToAggregate`, `NewCommandToAggregateNow`, `DomainEvent`, `NewDomainEventFromResultChecked`, `DomainEventHandler`, `EventBus`, `DurableEventBus` |
-| `seedworks/invariants` | `BusinessOperationSpecification`, `ValidateCommand` |
+| `seedworks/invariants` | `BusinessOperationSpecification`, severity и legacy `ValidateCommand` |
+| `seedworks/tacticalpatterns` | `Commit[T]`, staged `CommandValidationBuilder` / `StateValidationBuilder`, `AggregateExecutor` |
 | `seedworks/result` | `DomainOperationResult`, `OperationData`, `NewOperationData`, `AggregateResult` |
 | `seedworks/tacticalpatterns` | `AnemicModel`, `BaseAnemicModel`, `NewBaseAnemicModelChecked`, `NewBaseAnemicModelWithCommandMetadata`, `AggregateExecutor[T]`, `NewAggregateExecutor[T]`, `EmptyModelFactory[T]`, `PublishFunc` |
 | `seedworks/repository` | `AnemicModelRepository[T]`, `ReadRepository[T]`, `ReadModelStore[T]`, `RebuildService` |
@@ -76,6 +77,11 @@ internal/api
 | storage | HTTP DTO и orchestration команд |
 | api | Event Store, replay и прямой доступ к БД |
 | cmd | Бизнес-правила; здесь только composition root |
+
+QG-618 для Go проверяется шаблонами `templates/structure.yaml` + `templates/check_structure.py`: один literal
+bounded context на сервис и наличие canonical package layers (`internal/domain`, `internal/application/...`,
+`internal/storage`, `internal/readmodel`, `internal/api`), плюс co-located test packages/manifests. Это
+структурная проверка; semantic identity контекста остаётся за QG-619 `contextidentity`.
 
 `MappedReadRepository[T]` находится в infrastructure, но Query handler получает только
 `seedworks/repository.ReadRepository[T]` (или более узкий собственный read port). Это не делает
@@ -183,8 +189,8 @@ package domain
 
 import (
 	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/events"
-	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/invariants"
 	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/result"
+	"github.com/Ekstrem/DigiTFactory.Go.Libraries/seedworks/tacticalpatterns"
 	"github.com/google/uuid"
 )
 
@@ -209,10 +215,78 @@ func RenameOrder(
 			VoState: &OrderState{DisplayName: command.DisplayName},
 		},
 	)
-	data := result.NewOperationData(actedOn, resulting)
-	return invariants.ValidateCommand(data, OrdersBoundedContext, DisplayNameRequired{})
+	return tacticalpatterns.Commit(actedOn, resulting, OrdersBoundedContext).
+		ValidateCommand(DisplayNameRequired{}).
+		WithoutStateAssertions()
 }
 ```
+
+`Commit[T]` гарантирует одинаковый static type у acted-on и resulting моделей. Стадия спецификации
+определяется вызовом builder, а не её `DomainResult`:
+
+- все command validators вычисляются по одному разу в порядке регистрации, даже после раннего Exception;
+- после блокирующего command Exception state assertions не вычисляются вообще;
+- warning не блокирует state; state Exception доминирует над warning;
+- Exception-result содержит только Exception reasons, WithWarnings — warning reasons в исходном порядке;
+- failed specification с `DomainResult == Success` — programmer error и panic; неизвестная severity
+  fail-closed превращается в Exception. Nil-specification — обычный доменный Exception, а не panic.
+
+При state-инварианте терминал обязателен:
+
+```go
+return tacticalpatterns.Commit(actedOn, resulting, OrdersBoundedContext).
+	ValidateCommand(DisplayNameRequired{}).
+	ValidateState(OrderStateConsistent{}).
+	ToAggregateResult()
+```
+
+Если command-правил нет, сначала явно вызови `WithoutCommandValidation()`. Если правил нет вообще,
+используй `WithoutValidation()`. Нельзя отбросить уже зарегистрированные правила через
+`WithoutValidation`/`WithoutStateAssertions`; такие ошибки стадий и zero-value builders паникуют как
+programmer errors. Обычные бизнес-отказы не требуют `recover`.
+
+Input-aware command validator получает неизменяемое значение через конструктор/литерал и хранит его в
+приватном поле. Не добавляй это значение в модель, changed VO, event или logs:
+
+```go
+type CurrentPINMatches struct {
+	candidate PINCandidate // value object, не *mutable input DTO и не секрет в логах
+}
+
+func (s CurrentPINMatches) IsSatisfiedBy(data *result.OperationData) bool {
+	return s.candidate.Matches(data.Aggregate)
+}
+func (s CurrentPINMatches) Reason() string { return "current PIN is invalid" }
+func (s CurrentPINMatches) DomainResult() result.DomainOperationResult {
+	return result.Exception
+}
+```
+
+Такой экземпляр передаётся в `ValidateCommand(CurrentPINMatches{candidate: candidate})`. Assertions
+остаются stateless; input-aware mutable scratch state и инфраструктура в спецификациях запрещены.
+
+Это **runtime-соглашение**, а не статически доказанная иммутабельность. Начальный `specpure` из `tools/qg`
+принимает только zero-field structs и отклонит даже приватное `candidate` поле: в Go нет readonly fields, а
+`ValueObject = any` не доказывает .NET VO-input contract. Если consumer включает `specpure`, либо выделяй
+zero-field specifications, либо явно фиксируй этот static subset как неприменимый к input-aware случаю без
+заявления полного QG-024 parity; не ослабляй analyzer молча.
+
+`ValidateCommand` остаётся compatibility API для старого кода, но не выражает две стадии и не является
+каноническим API новых операций. Новые domain-операции не создают `AggregateResult` composite literal или
+кастомные result-factory в обход builder.
+
+Success/WithWarnings publishable, Exception — нет. `AggregateExecutor` обеспечивает это на основном пути;
+при прямом преобразовании checked constructor тоже обязан отклонить Exception:
+
+```go
+event, err := events.NewDomainEventFromResultChecked(operationResult)
+if errors.Is(err, events.ErrAggregateResultNotPublishable) {
+	// Exception/unknown result: событие не создано и не публикуется.
+}
+```
+
+Не игнорируй эту ошибку и не создавай вручную `DomainEvent` из неуспешного результата. Pass-through
+decorator/notifier не пересоздаёт результат и не публикует его повторно.
 
 Handler не создаёт пустую/входную модель и не подменяет ею состояние из Event Store. Он создаёт только
 metadata и передаёт обычную доменную операцию в `AggregateExecutor.Execute`.

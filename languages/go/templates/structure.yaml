@@ -1,0 +1,54 @@
+# structure.yaml — схема структуры Go-микросервиса (edm-go), QG-618.
+#
+# Машиночитаемая Go-адаптация QG-618. Проверяется скриптом check_structure.py
+# (лежит рядом). Главное правило — один микросервис = один ограниченный контекст
+# (bounded context); кроме него проверяются канонические Go-пакеты слоёв и
+# обязательные артефакты сервиса.
+#
+# Формат намеренно плоский: `ключ: значение`, `ключ: [a, b]` или блочный список
+# `- значение`. Вложенные словари и PyYAML не поддерживаются, достаточно
+# Python 3.10+. Все пути в схеме считаются относительно root (корня сервиса).
+#
+# Go-адаптация слоёв .NET:
+#   * .NET Domain.Tests/IntegrationTests — это отдельные проекты, а в Go тесты
+#     лежат co-located рядом с кодом в `_test.go`; вместо проектов проверяются
+#     test-пакеты и test-manifest*.json.
+#   * .NET DomainServices в Go представлен доменными операциями/колбэками внутри
+#     internal/domain; отдельного пакета DomainServices нет.
+#   * .NET-имена слоёв {Context}.Api/.Application/... не копируются: используются
+#     канонические Go-пакеты ниже.
+
+# Версия схемы. Неизвестную версию валидатор отвергает (код возврата 2).
+schema: 1
+
+# Корень сервиса относительно каталога, переданного в --root.
+root: "."
+
+# Необязательное ожидаемое имя bounded context. Пустая строка (или отсутствие
+# ключа) означает: проверять только единственность контекста. Непустое значение
+# должно точно совпасть со строковым литералом контекста. Семантическую привязку
+# к Go module (QG-619) проверяет analyzer contextidentity, а не этот скрипт.
+expected_context: ""
+
+# Обязательные Go-пакеты. Каждый каталог должен существовать и содержать хотя бы
+# один production .go файл: не `_test.go` и не файл с маркером
+# `// Code generated ... DO NOT EDIT.`. Тесты в Go лежат рядом с кодом, поэтому
+# отдельного проекта Domain.Tests нет.
+required_packages:
+  - internal/domain
+  - internal/application/commands
+  - internal/application/queries
+  - internal/storage
+  - internal/readmodel
+  - internal/api
+
+# Обязательные test-пакеты: в каждом каталоге должен быть хотя бы один `_test.go`.
+# Это Go-замена отдельных проектов .NET Domain.Tests/IntegrationTests.
+required_test_packages:
+  - internal/domain
+
+# Обязательные файлы относительно root. Манифесты проверяет verify_go_tests.py
+# в CI; здесь проверяется только их наличие.
+required_files:
+  - test-manifest.json
+  - test-manifest.integration.json

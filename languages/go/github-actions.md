@@ -17,9 +17,11 @@ API библиотеки, на которые опираются шаблоны,
 Кроме workflow сгенерируй/проверь:
 
 - `test-manifest.json` — все required packages с обязательными top-level unit tests;
-- `integration-test-manifest.json` — пакеты с обязательными real-PostgreSQL integration tests;
-- `scripts/verify_go_tests.py` — validator JSON events: любой `skip`/`fail` в required package и
-  отсутствие top-level `pass` являются ошибкой;
+- `test-manifest.integration.json` — пакеты с обязательными real-PostgreSQL integration tests;
+- `requiredTests` в обоих manifests — exact named API/projection/Rebuild scenarios, если они относятся к
+  соответствующему event stream; integration-only имя не добавляется в обычный manifest;
+- `scripts/verify_go_tests.py` — validator JSON events: любой `skip`/`fail` в required package,
+  отсутствие top-level `pass` или отсутствие exact named `pass` являются ошибкой;
 - `.golangci.yml` — согласованная конфигурация линтеров;
 - `Dockerfile` — только если публикуется image, с `ARG GO_VERSION` из `deployment-profiles.md`.
 
@@ -121,7 +123,7 @@ jobs:
       - name: Run real PostgreSQL suites and retain evidence
         run: go test -tags=integration -count=1 -json ./... > go-integration-test.json
       - name: Verify integration tests executed without skips
-        run: python scripts/verify_go_tests.py --events go-integration-test.json --manifest integration-test-manifest.json
+        run: python scripts/verify_go_tests.py --events go-integration-test.json --manifest test-manifest.integration.json
       - name: Upload integration test evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -219,6 +221,24 @@ permission/cleanup error — FAIL, не `t.Skip`. Mock, SQLite и InMemory не 
 Lowercase нужен для **repository/image name** (`ghcr.io/Owner/Repo`), поэтому workflow нормализует
 `GITHUB_REPOSITORY`. SHA используется как image tag; никаких profile build-args или тегов
 `single/cqrs/ceqrs`. Выбранный Single/BudgetCqrs задаётся runtime-конфигурацией одного и того же image.
+
+## Static QG tools module
+
+В Go-библиотеке `tools/qg` — отдельный nested module. Его `go mod verify`, `go mod tidy -diff`, `go vet`,
+`go test`, race и build выполняются отдельно от корневого `./...`. Бинарник `dtfqg` содержит 34 ограниченных
+анализаторов; их subsets и исключения зафиксированы в `qg-catalog.md`, `quality-gates.md` и
+`tools/qg/README.md`, не в названии job. `go test` этого module также выполняет QG-617 packaging test.
+Если сервис скопировал QG-618 templates, добавь отдельный шаг `python check_structure.py --root .`.
+
+После build CI выполняет на SeedWorks и `go vet -vettool`, и прямой `dtfqg ./seedworks/...`. Прямой запуск —
+обязательный enforcing gate на diagnostics. Локально наблюдался `go vet -vettool` с JSON diagnostics и exit 0,
+поэтому одного vet exit code недостаточно. Для consumer аналогичный tools module подключается только вместе с
+реальными source и `analysistest` fixtures: собирай бинарник из той же ревизии и проверяй production domain
+packages отдельной required job. Не добавляй гипотетический `dtfqg` command без бинарника.
+
+API/projection QG-706/707 доказываются named behavioral tests через `requiredTests` в JSON manifest и фактический
+`go test -json` event stream. Обычный и tagged integration streams валидируются отдельно; artifact с JSON events
+сохраняется. Наличие analyzer symbol, test function или workflow step без зелёного выполненного сценария не PASS.
 
 ## Типичные ошибки
 

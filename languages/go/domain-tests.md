@@ -36,6 +36,17 @@ internal/domain/
 Нельзя ограничиться одним общим happy path или проверять только `Result()` у одной операции. Для отказа
 проверяй конкретную причину и, где это важно, что состояние/изменённые VO не выдаются за успешные.
 
+## Покрытие и именование — соответствие QG-701/702
+
+Для каждой handled operation, каждого invariant и каждого state transition из канваса веди явную трассировку
+`canvas item → test scenario`. Отсутствие теста нельзя компенсировать компиляцией, package-level coverage или
+reflection-списком методов. В Go нет санкционированного аналога `AggregateCoverage.Verify`/`VerifyInvariants`.
+
+Имя нового теста должно содержать метод, сценарий и ожидаемый результат; рекомендуемая форма —
+`TestMethod_When_Should`. Стабильные behavioral IDs из `requiredTests` не переименовывай ради числа underscores:
+они являются machine-checked контрактом evidence. .NET QG-701 analyzer с минимум двумя `_` механически не
+переносится, но требование читаемой scenario identity сохраняется.
+
 ## Happy path операции и две версии события
 
 Пример использует standard `testing`, без обязательной зависимости от testify. Явный
@@ -167,12 +178,37 @@ func TestRenameOrderRejectsBlankDisplayName(t *testing.T) {
 	if got.Reason() != (DisplayNameRequired{}).Reason() {
 		t.Fatalf("failure reason = %q, want %q", got.Reason(), (DisplayNameRequired{}).Reason())
 	}
+	event, err := events.NewDomainEventFromResultChecked(got)
+	if err == nil || event != nil {
+		t.Fatalf("Exception produced publishable event %#v with error %v", event, err)
+	}
 }
 ```
 
 Для остальных спецификаций создай отдельные `Test{Operation}_{Invariant}_...`, а не один тест, где
 одновременно нарушено несколько правил и неизвестно, какое сработало. Если specification имеет
 нестандартную логику, добавь и узкий unit test самой specification, но не вместо operation-level test.
+
+## Staged operation: обязательная матрица builder
+
+Для `tacticalpatterns.Commit` проверяй поведение всей цепочки, а не только список спецификаций:
+
+1. command warning + valid state → `WithWarnings`, checked event создаётся;
+2. command Exception → все command specs вызваны ровно один раз, state не вызван, event отсутствует;
+3. command warning + state Exception → `Exception` только с exception-reasons;
+4. command/state warnings → порядок reasons сохранён, дубликаты не удалены;
+5. `WithoutCommandValidation` открывает state stage; `WithoutStateAssertions` завершает command-only;
+6. `WithoutValidation` — единственный explicit no-rules Success;
+7. попытка пропустить стадию или отбросить правила — отдельный `requirePanic` programmer-error test;
+8. failed `DomainResult == Success` — panic; unknown severity — fail-closed Exception;
+9. nil/typed-nil specification — доменный Exception без panic; nil/typed-nil model — fail-fast;
+10. две builder-ветки от одного base не разделяют appended slices;
+11. builder→`AggregateExecutor` даёт ровно одну публикацию для Success/WithWarnings и ноль для Exception;
+12. input-aware validator с immutable candidate не добавляет candidate/raw secret в changed VO, event JSON или logs.
+
+Проверяй точные `ResultStatus` и полный `Reasons`, а не только «не Success». В negative-тесте дополнительно
+проверяй `errors.Is(err, events.ErrAggregateResultNotPublishable)` и nil event. Pass-through decorators в
+эту матрицу не входят: они не обязаны повторять builder, но не должны создавать второй результат/публикацию.
 
 ## State machine: каждый Step получает previous result
 
