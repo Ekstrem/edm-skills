@@ -5,6 +5,7 @@
   "tooling_allowed_paths": [
     "languages/*",
     "scripts/*",
-    "plugin-template/*"
+    "plugin-template/*",
+    "tools/*"
   ]
 }
